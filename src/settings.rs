@@ -149,9 +149,18 @@ impl Settings {
         let mut new = self.config.clone();
         widgets::card(ui, |ui| {
             let state = if new.vietnamese { "On" } else { "Off" };
-            let detail = format!("{state}. Press Ctrl+Shift to switch.");
+            let detail = if new.remember_apps {
+                format!("{state} until you press Ctrl+Shift in an app.")
+            } else {
+                format!("{state}. Press Ctrl+Shift to switch.")
+            };
             widgets::setting(ui, "Vietnamese typing", &detail, |ui| {
                 widgets::toggle(ui, &mut new.vietnamese, "Vietnamese typing");
+            });
+            widgets::divider(ui);
+            let detail = "Each app keeps its own on or off.";
+            widgets::setting(ui, "Remember for each app", detail, |ui| {
+                widgets::toggle(ui, &mut new.remember_apps, "Remember for each app");
             });
             widgets::divider(ui);
             let example = match new.method {
@@ -173,6 +182,9 @@ impl Settings {
                 c.vietnamese = new.vietnamese;
                 c.method = new.method;
                 c.tone_style = new.tone_style;
+                if c.remember_apps != new.remember_apps {
+                    c.set_remember_apps(new.remember_apps);
+                }
             });
         }
     }

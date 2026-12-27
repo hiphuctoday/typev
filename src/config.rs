@@ -1,5 +1,6 @@
 //! Settings stored in `%APPDATA%\typev\config.toml`.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
@@ -10,12 +11,17 @@ use crate::engine::{Method, ToneStyle};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    /// With `remember_apps`, only for apps where the user never switched.
     pub vietnamese: bool,
     pub method: Method,
     pub tone_style: ToneStyle,
     /// Program names, such as `game.exe`, where typev stays out of the way.
     pub off_apps: Vec<String>,
     pub auto_update: bool,
+    /// Keep Vietnamese on or off separately for each app.
+    pub remember_apps: bool,
+    /// Whether Vietnamese was last on, by lowercase program name.
+    pub app_states: BTreeMap<String, bool>,
 }
 
 impl Default for Config {
@@ -26,11 +32,37 @@ impl Default for Config {
             tone_style: ToneStyle::default(),
             off_apps: Vec::new(),
             auto_update: true,
+            remember_apps: true,
+            app_states: BTreeMap::new(),
         }
     }
 }
 
 impl Config {
+    /// Whether Vietnamese is on in `app`, or in general without one.
+    pub fn vietnamese_in(&self, app: Option<&str>) -> bool {
+        app.filter(|_| self.remember_apps)
+            .and_then(|exe| self.app_states.get(&exe.to_lowercase()).copied())
+            .unwrap_or(self.vietnamese)
+    }
+
+    pub fn set_vietnamese_in(&mut self, app: Option<&str>, on: bool) {
+        match app.filter(|_| self.remember_apps) {
+            Some(exe) => {
+                self.app_states.insert(exe.to_lowercase(), on);
+            }
+            None => self.vietnamese = on,
+        }
+    }
+
+    /// Turning this off also forgets what was remembered.
+    pub fn set_remember_apps(&mut self, on: bool) {
+        self.remember_apps = on;
+        if !on {
+            self.app_states.clear();
+        }
+    }
+
     pub fn is_off(&self, exe: &str) -> bool {
         self.off_apps.iter().any(|a| same_app(a, exe))
     }
@@ -112,11 +144,37 @@ mod tests {
     }
 
     #[test]
+    fn each_app_keeps_its_own_state() {
+        let mut c = Config::default();
+        c.set_vietnamese_in(Some("Code.exe"), false);
+        assert!(!c.vietnamese_in(Some("code.EXE")));
+        assert!(c.vietnamese_in(Some("zalo.exe")) && c.vietnamese_in(None));
+        // The general state does not change an app the user has switched.
+        c.set_vietnamese_in(Some("zalo.exe"), true);
+        c.set_vietnamese_in(None, false);
+        assert!(c.vietnamese_in(Some("zalo.exe")) && !c.vietnamese_in(Some("new.exe")));
+    }
+
+    #[test]
+    fn one_state_for_all_apps_when_not_remembering() {
+        let mut c = Config::default();
+        c.set_vietnamese_in(Some("code.exe"), false);
+        c.set_remember_apps(false);
+        assert!(c.vietnamese_in(Some("code.exe")));
+        c.set_vietnamese_in(Some("code.exe"), false);
+        assert!(!c.vietnamese && !c.vietnamese_in(Some("zalo.exe")));
+        c.set_remember_apps(true);
+        assert!(c.app_states.is_empty());
+    }
+
+    #[test]
     fn saves_and_loads() {
         let path = temp_config("round-trip");
         assert_eq!(load(&path).unwrap(), Config::default());
         update(&path, |c| c.set_off("a.exe", true)).unwrap();
+        update(&path, |c| c.set_vietnamese_in(Some("My App.exe"), false)).unwrap();
         let saved = update(&path, |c| c.method = Method::Vni).unwrap();
+        assert!(!saved.vietnamese_in(Some("my app.exe")));
         assert_eq!(saved.off_apps, ["a.exe"]);
         assert_eq!(load(&path).unwrap(), saved);
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
@@ -135,6 +193,6 @@ mod tests {
     fn missing_fields_use_defaults() {
         let c: Config = toml::from_str("method = \"vni\"").unwrap();
         assert_eq!(c.method, Method::Vni);
-        assert!(c.vietnamese && c.auto_update);
+        assert!(c.vietnamese && c.auto_update && c.remember_apps);
     }
 }

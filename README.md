@@ -8,7 +8,7 @@ off completely in the apps you choose, such as games.
 - Telex and VNI typing, with traditional (hòa) or modern (hoà) tone position
 - An off list: typev removes its keyboard and mouse hooks while a listed app is
   in front, and restores them when you switch away
-- Ctrl+Shift turns Vietnamese on and off
+- Ctrl+Shift turns Vietnamese on and off, and typev remembers it for each app
 - Leaves words that cannot be Vietnamese, such as `windows` and `class`, alone
 - Light and dark settings window
 - Updates itself from GitHub releases (can be turned off)
