@@ -11,6 +11,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::config::Config;
 use crate::engine::{Action, Engine};
+use crate::hotkey::{Held, Hotkey, Watcher};
 use crate::log;
 
 /// Marks the events typev sends, so the hook ignores them.
@@ -36,9 +37,7 @@ struct State {
     mouse: Option<HHOOK>,
     /// Window told when the hotkey is pressed, and the message it gets.
     notify: Option<(HWND, u32)>,
-    /// Ctrl and Shift are both down and nothing else was pressed.
-    hotkey_armed: bool,
-    other_key_used: bool,
+    hotkey: Watcher,
 }
 
 thread_local! {
@@ -49,8 +48,7 @@ thread_local! {
         keyboard: None,
         mouse: None,
         notify: None,
-        hotkey_armed: false,
-        other_key_used: false,
+        hotkey: Watcher::default(),
     });
 }
 
@@ -68,8 +66,13 @@ pub fn apply(config: &Config, exe: &str, vietnamese: bool) {
         s.engine.reset();
         s.vietnamese = vietnamese;
         s.browser = BROWSERS.iter().any(|b| b.eq_ignore_ascii_case(exe));
-        s.hotkey_armed = false;
-        set_hook(&mut s.keyboard, !off, WH_KEYBOARD_LL, keyboard_proc, "keyboard");
+        s.hotkey.set(config.hotkey);
+        if off {
+            s.hotkey.forget_keys();
+        }
+        // While Vietnamese is off, only the hotkey needs the keyboard.
+        let keyboard = !off && (vietnamese || config.hotkey != Hotkey::Off);
+        set_hook(&mut s.keyboard, keyboard, WH_KEYBOARD_LL, keyboard_proc, "keyboard");
         set_hook(&mut s.mouse, !off && vietnamese, WH_MOUSE_LL, mouse_proc, "mouse");
     });
 }
@@ -108,8 +111,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
         STATE.with(|s| {
             if let Ok(mut s) = s.try_borrow_mut() {
                 s.engine.reset();
-                s.other_key_used = true;
-                s.hotkey_armed = false;
+                s.hotkey.clicked();
             }
         });
     }
@@ -137,13 +139,34 @@ fn is_down(key: VIRTUAL_KEY) -> bool {
 
 /// Returns true when the key must not reach the app.
 fn on_key(vk: VIRTUAL_KEY, down: bool) -> bool {
-    let (action, browser) = STATE.with(|s| {
-        let Ok(mut s) = s.try_borrow_mut() else { return (Action::Pass, false) };
-        s.watch_hotkey(vk, down);
-        let action = if down && s.vietnamese { s.type_key(vk) } else { Action::Pass };
-        (action, s.browser)
+    let held = Held {
+        ctrl: is_down(VK_CONTROL),
+        shift: is_down(VK_SHIFT),
+        alt: is_down(VK_MENU),
+        win: is_down(VK_LWIN) || is_down(VK_RWIN),
+    };
+    let (hotkey, notify, action, browser) = STATE.with(|s| {
+        let Ok(mut s) = s.try_borrow_mut() else {
+            return (Default::default(), None, Action::Pass, false);
+        };
+        let hotkey = s.hotkey.key(vk, down, held);
+        let typed = down && s.vietnamese && !hotkey.swallow;
+        let action = if typed { s.type_key(vk) } else { Action::Pass };
+        (hotkey, s.notify, action, s.browser)
     });
     // STATE is no longer borrowed: SendInput can call back into the hook.
+    if hotkey.toggle {
+        if hotkey.swallow && held.alt {
+            hide_lone_alt();
+        }
+        if let Some((hwnd, message)) = notify {
+            // Handled later: hooks must not be removed from inside a hook.
+            let _ = unsafe { PostMessageW(Some(hwnd), message, WPARAM(0), LPARAM(0)) };
+        }
+    }
+    if hotkey.swallow {
+        return true;
+    }
     match action {
         Action::Pass => false,
         Action::Replace { delete, insert } => {
@@ -154,33 +177,6 @@ fn on_key(vk: VIRTUAL_KEY, down: bool) -> bool {
 }
 
 impl State {
-    /// Ctrl+Shift, pressed and released with no other key, toggles typing.
-    fn watch_hotkey(&mut self, vk: VIRTUAL_KEY, down: bool) {
-        let other = match vk {
-            VK_LCONTROL | VK_RCONTROL | VK_CONTROL => VK_SHIFT,
-            VK_LSHIFT | VK_RSHIFT | VK_SHIFT => VK_CONTROL,
-            _ => {
-                if down {
-                    self.other_key_used = true;
-                    self.hotkey_armed = false;
-                }
-                return;
-            }
-        };
-        if !down {
-            if std::mem::take(&mut self.hotkey_armed)
-                && let Some((hwnd, message)) = self.notify
-            {
-                // Handled later: hooks must not be removed from inside a hook.
-                let _ = unsafe { PostMessageW(Some(hwnd), message, WPARAM(0), LPARAM(0)) };
-            }
-        } else if !is_down(other) {
-            self.other_key_used = false;
-        } else if !self.other_key_used {
-            self.hotkey_armed = true;
-        }
-    }
-
     fn type_key(&mut self, vk: VIRTUAL_KEY) -> Action {
         match vk {
             VK_SHIFT | VK_LSHIFT | VK_RSHIFT | VK_CONTROL | VK_LCONTROL | VK_RCONTROL | VK_MENU
@@ -219,6 +215,14 @@ fn key_event(vk: VIRTUAL_KEY, unit: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
             },
         },
     }
+}
+
+/// The app sees Alt but not the key pressed with it, and would open its menu
+/// when Alt is released. A key code that means nothing prevents that.
+fn hide_lone_alt() {
+    const UNASSIGNED: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
+    let inputs = [KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP].map(|f| key_event(UNASSIGNED, 0, f));
+    unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
 }
 
 /// Deletes `delete` characters, then types `text`, as one batch.

@@ -5,6 +5,7 @@ mod apps;
 mod config;
 mod engine;
 mod hook;
+mod hotkey;
 mod icon;
 mod settings;
 mod tray;
