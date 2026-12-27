@@ -6,6 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::english;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Method {
@@ -201,6 +203,44 @@ impl Word {
         coda_ok && (!stop || matches!(self.tone, Tone::None | Tone::Acute | Tone::Dot))
     }
 
+    /// Whether this is a finished Vietnamese syllable, not only the start of
+    /// one. A missing tone is fine in most places, because people skip them.
+    fn is_complete(&self, method: Method) -> bool {
+        let Some(s) = self.shape().filter(|_| self.is_valid()) else { return false };
+        let vowels = self.text(s.start, s.end);
+        let v = vowels.as_str();
+        let coda = self.text(s.end, self.letters.len());
+        // These are only stages on the way to iê, uô, uyê, ươi and so on.
+        if matches!(
+            v,
+            "ie" | "ye"
+                | "uo"
+                | "ưo"
+                | "ue"
+                | "uye"
+                | "ieu"
+                | "yeu"
+                | "uoi"
+                | "ưoi"
+                | "ưou"
+                | "uay"
+        ) {
+            return false;
+        }
+        if coda.is_empty() {
+            // Written alone, ă and â are names of letters.
+            let letter_name = self.letters.len() == 1 && self.tone == Tone::None;
+            let needs_coda =
+                matches!(v, "ă" | "â" | "oă" | "uâ" | "iê" | "yê" | "uô" | "ươ" | "uyê");
+            return !needs_coda || letter_name;
+        }
+        // Telex doubles in English: keep, boot, data. A real syllable that
+        // ends in a stop always has a tone.
+        let stop = matches!(coda.as_str(), "c" | "ch" | "p" | "t");
+        let doubled = method == Method::Telex && matches!(v, "â" | "ê" | "ô");
+        !(stop && doubled && self.tone == Tone::None)
+    }
+
     /// Index of the letter that carries the tone.
     fn tone_index(&self, style: ToneStyle) -> Option<usize> {
         let l = &self.letters;
@@ -326,7 +366,11 @@ enum Outcome {
 pub struct Engine {
     pub method: Method,
     pub style: ToneStyle,
+    /// Give back the typed keys when a finished word is not Vietnamese.
+    pub restore: bool,
     word: Word,
+    /// The keys typed for this word, unless backspace made that unclear.
+    raw: Option<String>,
     /// Set after an undo: the rest of the word is typed as is.
     literal: bool,
 }
@@ -334,18 +378,50 @@ pub struct Engine {
 impl Engine {
     pub fn new(method: Method, style: ToneStyle) -> Self {
         let word = Word { letters: Vec::new(), tone: Tone::None };
-        Self { method, style, word, literal: false }
+        Self { method, style, restore: true, word, raw: Some(String::new()), literal: false }
     }
 
     /// Forget the current word.
     pub fn reset(&mut self) {
         self.word.letters.clear();
         self.word.tone = Tone::None;
+        self.raw = Some(String::new());
         self.literal = false;
+    }
+
+    /// Ends the word. The action, if any, must be done before the key that
+    /// ended the word reaches the app.
+    pub fn finish(&mut self) -> Action {
+        let shown = self.word.render(self.style);
+        let action = match self.raw.take() {
+            Some(raw) if self.restore && raw != shown && !self.is_vietnamese(&raw) => {
+                diff(&shown, &raw)
+            }
+            _ => Action::Pass,
+        };
+        self.reset();
+        action
+    }
+
+    fn is_vietnamese(&self, raw: &str) -> bool {
+        let raw = raw.to_ascii_lowercase();
+        if self.method == Method::Telex && english::contains(&raw) {
+            return false;
+        }
+        // After an undo the user has already chosen the text. Without a vowel
+        // it is an abbreviation, such as đc. No English word starts with dd.
+        self.literal
+            || !self.word.letters.iter().any(|l| is_vowel(l.base))
+            || raw.starts_with("dd")
+            || raw.starts_with("d9")
+            || self.word.is_complete(self.method)
     }
 
     /// Handles a letter or digit.
     pub fn key(&mut self, c: char) -> Action {
+        if let Some(raw) = &mut self.raw {
+            raw.push(c);
+        }
         let before = self.word.render(self.style);
         let outcome = match command(self.method, c.to_ascii_lowercase()) {
             Some(cmd) if !self.literal => self.apply(cmd, c.is_ascii_uppercase()),
@@ -384,6 +460,8 @@ impl Engine {
             self.word.tone = Tone::None;
         }
         let after = self.word.render(self.style);
+        // Plain text was typed as it looks. Otherwise the keys are unknown.
+        self.raw = after.is_ascii().then(|| after.clone());
         if after == expected { Action::Pass } else { diff(&before, &after) }
     }
 
@@ -555,7 +633,12 @@ mod tests {
             let action = match c {
                 '<' => e.backspace(),
                 ' ' => {
-                    e.reset();
+                    if let Action::Replace { delete, insert } = e.finish() {
+                        for _ in 0..delete {
+                            screen.pop();
+                        }
+                        screen.push_str(&insert);
+                    }
                     Action::Pass
                 }
                 _ => e.key(c),
@@ -727,5 +810,115 @@ mod tests {
                 ("Asn", "Án"),
             ],
         );
+    }
+
+    /// The usual way to type a word: marks at once, the tone at the end.
+    fn keys_for(word: &str, method: Method) -> String {
+        let telex = method == Method::Telex;
+        let mut keys = String::new();
+        let mut tone_key = None;
+        for c in word.chars() {
+            let (row, tone) = VOWELS
+                .iter()
+                .find_map(|r| Some((r, r.chars().position(|v| v == c)?)))
+                .map_or((None, 0), |(r, t)| (r.chars().next(), t));
+            let base = row.unwrap_or(c);
+            let marked = match (base, telex) {
+                ('ă', true) => "aw",
+                ('â', true) => "aa",
+                ('ê', true) => "ee",
+                ('ô', true) => "oo",
+                ('ơ', true) => "ow",
+                ('ư', true) => "uw",
+                ('đ', true) => "dd",
+                ('ă', false) => "a8",
+                ('â', false) => "a6",
+                ('ê', false) => "e6",
+                ('ô', false) => "o6",
+                ('ơ', false) => "o7",
+                ('ư', false) => "u7",
+                ('đ', false) => "d9",
+                _ => "",
+            };
+            if marked.is_empty() {
+                keys.push(base);
+            }
+            keys.push_str(marked);
+            if tone > 0 {
+                tone_key = if telex { " fsrxj" } else { " 21345" }.chars().nth(tone);
+            }
+        }
+        keys.extend(tone_key);
+        keys
+    }
+
+    #[test]
+    fn common_vietnamese_words_are_kept() {
+        let mut wrong = Vec::new();
+        for word in include_str!("testdata.txt").split_whitespace() {
+            for method in [Method::Telex, Method::Vni] {
+                let keys = keys_for(word, method) + " ";
+                let got = type_with(Engine::new(method, ToneStyle::Traditional), &keys);
+                if got.trim_end() != word {
+                    wrong.push(format!("{keys}-> {got}(want {word})"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn listed_english_words_are_restored() {
+        let mut needless = Vec::new();
+        for word in english::words() {
+            assert_eq!(telex(&format!("{word} ")).trim_end(), *word);
+            let mut e = Engine::new(Method::Telex, ToneStyle::Traditional);
+            e.restore = false;
+            if type_with(e, word) == *word {
+                needless.push(word);
+            }
+        }
+        assert!(needless.is_empty(), "these never change: {needless:?}");
+    }
+
+    #[test]
+    fn other_english_words_are_restored() {
+        let words = "keep data boot user server google software window windows design desk risk \
+            basic cafe series twitter swim law raw aws ios exam exit expert next text sort art \
+            after are base case use users nice part version video radio music house visit size \
+            project order power view deadline feedback review school cool week meet need good \
+            book look food feel deep week meeting download upload update file folder open close \
+            save print search result report email website internet computer keyboard mouse \
+            screen game player level score team chat voice stream live support help please thanks \
+            thank you what when where which who why will would could should have has not and but";
+        let mut wrong = Vec::new();
+        for word in words.split_whitespace() {
+            let got = telex(&format!("{word} "));
+            if got.trim_end() != word {
+                wrong.push(format!("{word} -> {got}"));
+            }
+        }
+        // The usual keys for há.
+        assert_eq!(wrong, ["has -> há "]);
+    }
+
+    #[test]
+    fn restoring_respects_what_the_user_did() {
+        check(
+            telex,
+            &[
+                ("Test TEST ", "Test TEST "),
+                ("tets ", "tét "),
+                ("tesst ", "test "),
+                ("ddc ddt ", "đc đt "),
+                ("dduowc ", "đươc "),
+                ("keeps<<<<<best ", "best "),
+                ("aw aa ", "ă â "),
+            ],
+        );
+        check(vni, &[("mo6t test keep ", "môt test keep "), ("covid19 ", "covid19 ")]);
+        let mut off = Engine::new(Method::Telex, ToneStyle::Traditional);
+        off.restore = false;
+        assert_eq!(type_with(off, "test "), "tét ");
     }
 }

@@ -10,6 +10,8 @@ off completely in the apps you choose, such as games.
   in front, and restores them when you switch away
 - Ctrl+Shift turns Vietnamese on and off
 - Leaves words that cannot be Vietnamese, such as `windows` and `class`, alone
+- Gives back English words such as `test` and `keep` when the word ends (can be
+  turned off)
 - Light and dark settings window
 - Updates itself from GitHub releases (can be turned off)
 

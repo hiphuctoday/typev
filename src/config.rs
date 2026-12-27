@@ -13,6 +13,8 @@ pub struct Config {
     pub vietnamese: bool,
     pub method: Method,
     pub tone_style: ToneStyle,
+    /// Give back English words that Telex or VNI changed.
+    pub restore_english: bool,
     /// Program names, such as `game.exe`, where typev stays out of the way.
     pub off_apps: Vec<String>,
     pub auto_update: bool,
@@ -24,6 +26,7 @@ impl Default for Config {
             vietnamese: true,
             method: Method::default(),
             tone_style: ToneStyle::default(),
+            restore_english: true,
             off_apps: Vec::new(),
             auto_update: true,
         }
@@ -135,6 +138,6 @@ mod tests {
     fn missing_fields_use_defaults() {
         let c: Config = toml::from_str("method = \"vni\"").unwrap();
         assert_eq!(c.method, Method::Vni);
-        assert!(c.vietnamese && c.auto_update);
+        assert!(c.vietnamese && c.auto_update && c.restore_english);
     }
 }

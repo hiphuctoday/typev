@@ -167,12 +167,18 @@ impl Settings {
                 let options = [(ToneStyle::Traditional, "hòa"), (ToneStyle::Modern, "hoà")];
                 widgets::selector(ui, "Tone position", &mut new.tone_style, &options);
             });
+            widgets::divider(ui);
+            let detail = "Keeps test from becoming tét.";
+            widgets::setting(ui, "Restore English words", detail, |ui| {
+                widgets::toggle(ui, &mut new.restore_english, "Restore English words");
+            });
         });
         if new != self.config {
             self.save(|c| {
                 c.vietnamese = new.vietnamese;
                 c.method = new.method;
                 c.tone_style = new.tone_style;
+                c.restore_english = new.restore_english;
             });
         }
     }

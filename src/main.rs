@@ -4,6 +4,7 @@ mod app_icon;
 mod apps;
 mod config;
 mod engine;
+mod english;
 mod hook;
 mod icon;
 mod settings;

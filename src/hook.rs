@@ -65,6 +65,7 @@ pub fn apply(config: &Config, exe: &str) {
     STATE.with_borrow_mut(|s| {
         s.engine.method = config.method;
         s.engine.style = config.tone_style;
+        s.engine.restore = config.restore_english;
         s.engine.reset();
         s.vietnamese = config.vietnamese;
         s.browser = BROWSERS.iter().any(|b| b.eq_ignore_ascii_case(exe));
@@ -123,7 +124,7 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
         // Must come first: our own events can arrive while SendInput runs.
         if event.dwExtraInfo != OUR_EVENTS {
             let down = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-            if on_key(VIRTUAL_KEY(event.vkCode as u16), down) {
+            if on_key(event, down) {
                 return LRESULT(1);
             }
         }
@@ -131,12 +132,26 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
+/// Keys that type something after a word: space, Enter, Tab and punctuation.
+fn ends_word(vk: VIRTUAL_KEY, shift: bool) -> bool {
+    match vk {
+        VK_SPACE | VK_RETURN | VK_TAB | VK_OEM_1 | VK_OEM_2 | VK_OEM_3 | VK_OEM_4 | VK_OEM_5
+        | VK_OEM_6 | VK_OEM_7 | VK_OEM_102 | VK_OEM_PLUS | VK_OEM_COMMA | VK_OEM_MINUS
+        | VK_OEM_PERIOD => true,
+        _ => {
+            shift && (VK_0.0..=VK_9.0).contains(&vk.0)
+                || (VK_NUMPAD0.0..=VK_DIVIDE.0).contains(&vk.0)
+        }
+    }
+}
+
 fn is_down(key: VIRTUAL_KEY) -> bool {
     unsafe { GetAsyncKeyState(key.0 as i32) < 0 }
 }
 
 /// Returns true when the key must not reach the app.
-fn on_key(vk: VIRTUAL_KEY, down: bool) -> bool {
+fn on_key(event: &KBDLLHOOKSTRUCT, down: bool) -> bool {
+    let vk = VIRTUAL_KEY(event.vkCode as u16);
     let (action, browser) = STATE.with(|s| {
         let Ok(mut s) = s.try_borrow_mut() else { return (Action::Pass, false) };
         s.watch_hotkey(vk, down);
@@ -147,7 +162,14 @@ fn on_key(vk: VIRTUAL_KEY, down: bool) -> bool {
     match action {
         Action::Pass => false,
         Action::Replace { delete, insert } => {
-            send(delete, &insert, browser);
+            // The key that ended the word has to come after the change, so it is
+            // sent again. Its release is still on the way from the keyboard.
+            let then = ends_word(vk, is_down(VK_SHIFT)).then(|| {
+                let extended = event.flags.contains(LLKHF_EXTENDED);
+                let flags = if extended { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
+                key_event(vk, event.scanCode as u16, flags)
+            });
+            send(delete, &insert, browser, then);
             true
         }
     }
@@ -198,9 +220,10 @@ impl State {
             }
             (digit @ '0'..='9', _) if !shift => return self.engine.key(digit),
             (_, VK_BACK) => return self.engine.backspace(),
+            _ if ends_word(vk, shift) => return self.engine.finish(),
             _ => {}
         }
-        // Space, punctuation, arrows, shortcuts: the word is finished.
+        // Arrows, shortcuts and so on: leave the word as it is.
         self.engine.reset();
         Action::Pass
     }
@@ -221,8 +244,8 @@ fn key_event(vk: VIRTUAL_KEY, unit: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
     }
 }
 
-/// Deletes `delete` characters, then types `text`, as one batch.
-fn send(delete: usize, text: &str, browser: bool) {
+/// Deletes `delete` characters, types `text`, then presses `then`, as one batch.
+fn send(delete: usize, text: &str, browser: bool, then: Option<INPUT>) {
     let mut inputs = Vec::new();
     let mut unit = |u: u16| {
         inputs.push(key_event(VIRTUAL_KEY(0), u, KEYEVENTF_UNICODE));
@@ -242,6 +265,7 @@ fn send(delete: usize, text: &str, browser: bool) {
         inputs.push(key_event(VIRTUAL_KEY(0), u, KEYEVENTF_UNICODE));
         inputs.push(key_event(VIRTUAL_KEY(0), u, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
     }
+    inputs.extend(then);
     let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
     if sent as usize != inputs.len() {
         log(&format!("SendInput sent {sent} of {}", inputs.len()));
