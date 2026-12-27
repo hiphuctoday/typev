@@ -13,6 +13,7 @@ use windows::core::{HSTRING, PCWSTR, Result, w};
 
 use crate::config::{self, Config};
 use crate::engine::Method;
+use crate::hotkey::Hotkey;
 use crate::icon::{self, Look};
 use crate::{apps, hook, log, open_settings, settings, update};
 
@@ -379,12 +380,11 @@ unsafe fn pick_from_menu(hwnd: HWND, config: &Config, last_app: Option<&str>) ->
         let check = |on: bool| if on { MF_STRING | MF_CHECKED } else { MF_STRING };
         let line = || AppendMenuW(menu, MF_SEPARATOR, 0, None);
         let vni = config.method == Method::Vni;
-        AppendMenuW(
-            menu,
-            check(config.vietnamese_in(last_app)),
-            MENU_TOGGLE,
-            w!("Vietnamese\tCtrl+Shift"),
-        )?;
+        let toggle = match config.hotkey {
+            Hotkey::Off => HSTRING::from("Vietnamese"),
+            hotkey => HSTRING::from(format!("Vietnamese\t{}", hotkey.label())),
+        };
+        AppendMenuW(menu, check(config.vietnamese_in(last_app)), MENU_TOGGLE, &toggle)?;
         line()?;
         AppendMenuW(menu, check(!vni), MENU_TELEX, w!("Telex"))?;
         AppendMenuW(menu, check(vni), MENU_VNI, w!("VNI"))?;

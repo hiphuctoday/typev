@@ -7,6 +7,7 @@ use std::{env, fs, io};
 use serde::{Deserialize, Serialize};
 
 use crate::engine::{Method, ToneStyle};
+use crate::hotkey::Hotkey;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -15,6 +16,8 @@ pub struct Config {
     pub vietnamese: bool,
     pub method: Method,
     pub tone_style: ToneStyle,
+    /// Turns Vietnamese on and off.
+    pub hotkey: Hotkey,
     /// Program names, such as `game.exe`, where typev stays out of the way.
     pub off_apps: Vec<String>,
     pub auto_update: bool,
@@ -30,6 +33,7 @@ impl Default for Config {
             vietnamese: true,
             method: Method::default(),
             tone_style: ToneStyle::default(),
+            hotkey: Hotkey::default(),
             off_apps: Vec::new(),
             auto_update: true,
             remember_apps: true,
@@ -173,7 +177,9 @@ mod tests {
         assert_eq!(load(&path).unwrap(), Config::default());
         update(&path, |c| c.set_off("a.exe", true)).unwrap();
         update(&path, |c| c.set_vietnamese_in(Some("My App.exe"), false)).unwrap();
+        update(&path, |c| c.hotkey = Hotkey::CtrlAltV).unwrap();
         let saved = update(&path, |c| c.method = Method::Vni).unwrap();
+        assert_eq!(saved.hotkey, Hotkey::CtrlAltV);
         assert!(!saved.vietnamese_in(Some("my app.exe")));
         assert_eq!(saved.off_apps, ["a.exe"]);
         assert_eq!(load(&path).unwrap(), saved);
@@ -193,6 +199,7 @@ mod tests {
     fn missing_fields_use_defaults() {
         let c: Config = toml::from_str("method = \"vni\"").unwrap();
         assert_eq!(c.method, Method::Vni);
+        assert_eq!(c.hotkey, Hotkey::CtrlShift);
         assert!(c.vietnamese && c.auto_update && c.remember_apps);
     }
 }

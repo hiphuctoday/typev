@@ -8,7 +8,8 @@ off completely in the apps you choose, such as games.
 - Telex and VNI typing, with traditional (hòa) or modern (hoà) tone position
 - An off list: typev removes its keyboard and mouse hooks while a listed app is
   in front, and restores them when you switch away
-- Ctrl+Shift turns Vietnamese on and off, and typev remembers it for each app
+- Ctrl+Shift, or another hotkey you choose, turns Vietnamese on and off, and
+  typev remembers it for each app
 - Leaves words that cannot be Vietnamese, such as `windows` and `class`, alone
 - Light and dark settings window
 - Updates itself from GitHub releases (can be turned off)
@@ -25,7 +26,7 @@ The installer is not code-signed yet, so Windows SmartScreen may warn about it.
 
 - Apps running as administrator only get Vietnamese if typev runs as
   administrator too. This is a Windows rule.
-- Ctrl+Shift does nothing inside an app on the off list, because the hook is gone.
+- The hotkey does nothing inside an app on the off list, because the hook is gone.
 - typev makes no promise about how any game's anti-cheat reacts to it.
 - Settings are stored in `%APPDATA%\typev\config.toml`.
 - With automatic updates on, typev asks GitHub for the latest release every few

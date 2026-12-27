@@ -13,6 +13,7 @@ use eframe::egui::{
 use crate::apps::{self, RunningApp};
 use crate::config::{self, Config};
 use crate::engine::{Method, ToneStyle};
+use crate::hotkey::Hotkey;
 use crate::icon::{self, Look};
 use crate::update::{self, Release};
 use crate::{app_icon, tray, widgets};
@@ -149,13 +150,20 @@ impl Settings {
         let mut new = self.config.clone();
         widgets::card(ui, |ui| {
             let state = if new.vietnamese { "On" } else { "Off" };
-            let detail = if new.remember_apps {
-                format!("{state} until you press Ctrl+Shift in an app.")
-            } else {
-                format!("{state}. Press Ctrl+Shift to switch.")
+            let hotkey = new.hotkey.label();
+            let detail = match (new.remember_apps, new.hotkey) {
+                (true, Hotkey::Off) => format!("{state} until you switch an app from the tray."),
+                (true, _) => format!("{state} until you press {hotkey} in an app."),
+                (false, Hotkey::Off) => format!("{state}. Click the tray icon to switch."),
+                (false, _) => format!("{state}. Press {hotkey} to switch."),
             };
             widgets::setting(ui, "Vietnamese typing", &detail, |ui| {
                 widgets::toggle(ui, &mut new.vietnamese, "Vietnamese typing");
+            });
+            widgets::divider(ui);
+            widgets::setting(ui, "Hotkey", "Turns Vietnamese on and off.", |ui| {
+                let options = Hotkey::ALL.map(|h| (h, h.label()));
+                widgets::dropdown(ui, "Hotkey", &mut new.hotkey, &options);
             });
             widgets::divider(ui);
             let detail = "Each app keeps its own on or off.";
@@ -182,6 +190,7 @@ impl Settings {
                 c.vietnamese = new.vietnamese;
                 c.method = new.method;
                 c.tone_style = new.tone_style;
+                c.hotkey = new.hotkey;
                 if c.remember_apps != new.remember_apps {
                     c.set_remember_apps(new.remember_apps);
                 }

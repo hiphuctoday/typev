@@ -230,6 +230,28 @@ pub fn selector<T: PartialEq + Copy>(
     }
 }
 
+/// A list that opens on click, for more choices than fit side by side.
+pub fn dropdown<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    name: &str,
+    value: &mut T,
+    options: &[(T, &str)],
+) {
+    let chosen = options.iter().find(|(o, _)| o == value).map_or("", |(_, label)| *label);
+    ui.spacing_mut().button_padding = vec2(12.0, 8.0);
+    let response = egui::ComboBox::from_id_salt(name)
+        .width(130.0)
+        .selected_text(egui::RichText::new(chosen).font(semibold(13.5)))
+        .show_ui(ui, |ui| {
+            for (option, label) in options {
+                ui.selectable_value(value, *option, *label);
+            }
+        })
+        .response;
+    response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, format!("{name}: {chosen}")));
+    response.on_hover_cursor(egui::CursorIcon::PointingHand);
+}
+
 /// A button; `primary` fills it with the accent color.
 pub fn button(ui: &mut Ui, label: &str, primary: bool) -> Response {
     let p = palette(ui);
