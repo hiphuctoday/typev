@@ -1,0 +1,169 @@
+//! Finding out which app is in front and which apps are running.
+
+use std::collections::BTreeMap;
+
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
+use windows::Win32::System::Diagnostics::ToolHelp::*;
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{BOOL, PWSTR};
+
+/// Store apps run inside a window owned by this program.
+pub const STORE_HOST: &str = "ApplicationFrameHost.exe";
+
+/// Parts of the Windows shell that come to the front between real apps.
+const SHELL: [&str; 7] = [
+    "ShellExperienceHost.exe", "StartMenuExperienceHost.exe", "SearchHost.exe", "SearchApp.exe",
+    "LockApp.exe", "ShellHost.exe", "typev.exe",
+];
+
+pub fn file_name(path: &str) -> &str {
+    path.rsplit(['\\', '/']).next().unwrap_or(path)
+}
+
+fn window_pid(hwnd: HWND) -> u32 {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    pid
+}
+
+/// Program name of a process, such as `notepad.exe`.
+fn process_name(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    name_from_handle(pid).or_else(|| name_from_snapshot(pid))
+}
+
+fn name_from_handle(pid: u32) -> Option<String> {
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buffer = [0u16; 1024];
+        let mut len = buffer.len() as u32;
+        let result = QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            PWSTR(buffer.as_mut_ptr()),
+            &mut len,
+        );
+        let _ = CloseHandle(process);
+        result.ok()?;
+        let path = String::from_utf16_lossy(&buffer[..len as usize]);
+        Some(file_name(&path).to_owned())
+    }
+}
+
+/// Works for protected games that refuse to be opened.
+fn name_from_snapshot(pid: u32) -> Option<String> {
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut entry =
+            PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut found = None;
+        let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
+        while more {
+            if entry.th32ProcessID == pid {
+                found = Some(from_wide(&entry.szExeFile));
+                break;
+            }
+            more = Process32NextW(snapshot, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(snapshot);
+        found
+    }
+}
+
+fn from_wide(text: &[u16]) -> String {
+    let len = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+    String::from_utf16_lossy(&text[..len])
+}
+
+/// Program name behind a window, looking through the Store app host.
+pub fn window_app(hwnd: HWND) -> Option<String> {
+    let pid = window_pid(hwnd);
+    let name = process_name(pid)?;
+    if !name.eq_ignore_ascii_case(STORE_HOST) {
+        return Some(name);
+    }
+
+    unsafe extern "system" fn find_other_pid(child: HWND, data: LPARAM) -> BOOL {
+        // SAFETY: `data` points at the local below for the whole call.
+        let (host, found) = unsafe { &mut *(data.0 as *mut (u32, u32)) };
+        let pid = window_pid(child);
+        if pid != *host {
+            *found = pid;
+        }
+        (*found == 0).into()
+    }
+    let mut search = (pid, 0u32);
+    unsafe {
+        let _ = EnumChildWindows(Some(hwnd), Some(find_other_pid), LPARAM(&raw mut search as isize));
+    }
+    process_name(search.1).or(Some(name))
+}
+
+fn class_name(hwnd: HWND) -> String {
+    let mut buffer = [0u16; 256];
+    let len = unsafe { GetClassNameW(hwnd, &mut buffer) };
+    String::from_utf16_lossy(&buffer[..len.max(0) as usize])
+}
+
+/// False for the taskbar, desktop, Alt+Tab switcher and typev itself.
+pub fn is_user_app(hwnd: HWND, exe: &str) -> bool {
+    if exe.eq_ignore_ascii_case("explorer.exe") {
+        return class_name(hwnd) == "CabinetWClass";
+    }
+    !SHELL.iter().any(|s| s.eq_ignore_ascii_case(exe))
+}
+
+/// Apps with a visible window: program name and one window title each.
+pub fn running() -> Vec<(String, String)> {
+    unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
+        // SAFETY: `data` points at the local vector below for the whole call.
+        let windows = unsafe { &mut *(data.0 as *mut Vec<HWND>) };
+        if unsafe { IsWindowVisible(hwnd) }.as_bool() {
+            windows.push(hwnd);
+        }
+        true.into()
+    }
+    let mut windows: Vec<HWND> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(collect), LPARAM(&raw mut windows as isize));
+    }
+
+    let mut apps = BTreeMap::new();
+    for hwnd in windows {
+        let mut buffer = [0u16; 256];
+        let len = unsafe { GetWindowTextW(hwnd, &mut buffer) };
+        if len <= 0 {
+            continue;
+        }
+        // A bare Store host is a closed or suspended app, not something to add.
+        let wanted =
+            |exe: &String| is_user_app(hwnd, exe) && !exe.eq_ignore_ascii_case(STORE_HOST);
+        if let Some(exe) = window_app(hwnd).filter(wanted) {
+            let title = String::from_utf16_lossy(&buffer[..len as usize]);
+            apps.entry(exe.to_lowercase()).or_insert((exe, title));
+        }
+    }
+    apps.into_values().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn takes_the_file_name() {
+        assert_eq!(file_name(r"C:\Games\My Game\game.exe"), "game.exe");
+        assert_eq!(file_name("game.exe"), "game.exe");
+    }
+
+    #[test]
+    fn both_ways_of_naming_a_process_agree() {
+        let pid = std::process::id();
+        let name = name_from_handle(pid).unwrap();
+        assert!(name.starts_with("typev"));
+        assert_eq!(name_from_snapshot(pid).unwrap(), name);
+    }
+}
