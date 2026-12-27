@@ -27,15 +27,15 @@ fn window_pid(hwnd: HWND) -> u32 {
     pid
 }
 
-/// Program name of a process, such as `notepad.exe`.
-fn process_name(pid: u32) -> Option<String> {
+/// Full path of a process, or only its name when Windows hides the path.
+fn process_path(pid: u32) -> Option<String> {
     if pid == 0 {
         return None;
     }
-    name_from_handle(pid).or_else(|| name_from_snapshot(pid))
+    path_from_handle(pid).or_else(|| name_from_snapshot(pid))
 }
 
-fn name_from_handle(pid: u32) -> Option<String> {
+fn path_from_handle(pid: u32) -> Option<String> {
     unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut buffer = [0u16; 1024];
@@ -48,8 +48,7 @@ fn name_from_handle(pid: u32) -> Option<String> {
         );
         let _ = CloseHandle(process);
         result.ok()?;
-        let path = String::from_utf16_lossy(&buffer[..len as usize]);
-        Some(file_name(&path).to_owned())
+        Some(String::from_utf16_lossy(&buffer[..len as usize]))
     }
 }
 
@@ -78,12 +77,17 @@ fn from_wide(text: &[u16]) -> String {
     String::from_utf16_lossy(&text[..len])
 }
 
-/// Program name behind a window, looking through the Store app host.
+/// Program name behind a window, such as `notepad.exe`.
 pub fn window_app(hwnd: HWND) -> Option<String> {
+    window_path(hwnd).map(|path| file_name(&path).to_owned())
+}
+
+/// Program path behind a window, looking through the Store app host.
+fn window_path(hwnd: HWND) -> Option<String> {
     let pid = window_pid(hwnd);
-    let name = process_name(pid)?;
-    if !name.eq_ignore_ascii_case(STORE_HOST) {
-        return Some(name);
+    let path = process_path(pid)?;
+    if !file_name(&path).eq_ignore_ascii_case(STORE_HOST) {
+        return Some(path);
     }
 
     unsafe extern "system" fn find_other_pid(child: HWND, data: LPARAM) -> BOOL {
@@ -99,7 +103,7 @@ pub fn window_app(hwnd: HWND) -> Option<String> {
     unsafe {
         let _ = EnumChildWindows(Some(hwnd), Some(find_other_pid), LPARAM(&raw mut search as isize));
     }
-    process_name(search.1).or(Some(name))
+    process_path(search.1).or(Some(path))
 }
 
 fn class_name(hwnd: HWND) -> String {
@@ -116,8 +120,15 @@ pub fn is_user_app(hwnd: HWND, exe: &str) -> bool {
     !SHELL.iter().any(|s| s.eq_ignore_ascii_case(exe))
 }
 
-/// Apps with a visible window: program name and one window title each.
-pub fn running() -> Vec<(String, String)> {
+/// An app with a visible window.
+pub struct RunningApp {
+    pub exe: String,
+    pub path: String,
+    /// Title of one of its windows.
+    pub title: String,
+}
+
+pub fn running() -> Vec<RunningApp> {
     unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
         // SAFETY: `data` points at the local vector below for the whole call.
         let windows = unsafe { &mut *(data.0 as *mut Vec<HWND>) };
@@ -138,12 +149,12 @@ pub fn running() -> Vec<(String, String)> {
         if len <= 0 {
             continue;
         }
+        let Some(path) = window_path(hwnd) else { continue };
+        let exe = file_name(&path).to_owned();
         // A bare Store host is a closed or suspended app, not something to add.
-        let wanted =
-            |exe: &String| is_user_app(hwnd, exe) && !exe.eq_ignore_ascii_case(STORE_HOST);
-        if let Some(exe) = window_app(hwnd).filter(wanted) {
+        if is_user_app(hwnd, &exe) && !exe.eq_ignore_ascii_case(STORE_HOST) {
             let title = String::from_utf16_lossy(&buffer[..len as usize]);
-            apps.entry(exe.to_lowercase()).or_insert((exe, title));
+            apps.entry(exe.to_lowercase()).or_insert(RunningApp { exe, path, title });
         }
     }
     apps.into_values().collect()
@@ -162,7 +173,8 @@ mod tests {
     #[test]
     fn both_ways_of_naming_a_process_agree() {
         let pid = std::process::id();
-        let name = name_from_handle(pid).unwrap();
+        let path = path_from_handle(pid).unwrap();
+        let name = file_name(&path);
         assert!(name.starts_with("typev"));
         assert_eq!(name_from_snapshot(pid).unwrap(), name);
     }

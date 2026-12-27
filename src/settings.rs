@@ -1,18 +1,24 @@
 //! The settings window, run as its own process with `typev --settings`.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use eframe::egui;
+use eframe::egui::{
+    self, Align, Color32, Layout, Rect, RichText, Sense, Vec2, WidgetInfo, Role, pos2, vec2,
+};
 
+use crate::apps::{self, RunningApp};
 use crate::config::{self, Config};
 use crate::engine::{Method, ToneStyle};
 use crate::icon::{self, Look};
-use crate::{apps, tray};
+use crate::{app_icon, tray, widgets};
 
 pub const TITLE: &str = "typev settings";
 const REFRESH: Duration = Duration::from_millis(1000);
+const ROW: f32 = 48.0;
+const PICTURE: f32 = 28.0;
 
 pub fn run() -> eframe::Result {
     let icon = egui::IconData {
@@ -22,42 +28,41 @@ pub fn run() -> eframe::Result {
     };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([460.0, 600.0])
-            .with_min_inner_size([360.0, 420.0])
+            .with_inner_size([500.0, 640.0])
+            .with_min_inner_size([420.0, 440.0])
             .with_icon(Arc::new(icon)),
+        centered: true,
         ..Default::default()
     };
     eframe::run_native(
         TITLE,
         options,
         Box::new(|cc| {
-            use_system_font(&cc.egui_ctx);
+            widgets::install(&cc.egui_ctx);
             Ok(Box::new(Settings::new()))
         }),
     )
 }
 
-/// egui's own font lacks many Vietnamese letters; Segoe UI has them all.
-fn use_system_font(ctx: &egui::Context) {
-    let windows = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".to_owned());
-    let Ok(bytes) = std::fs::read(format!(r"{windows}\Fonts\segoeui.ttf")) else { return };
-    let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert("segoe".to_owned(), Arc::new(egui::FontData::from_owned(bytes)));
-    fonts
-        .families
-        .entry(egui::FontFamily::Proportional)
-        .or_default()
-        .insert(0, "segoe".to_owned());
-    ctx.set_fonts(fonts);
-}
-
 struct Settings {
     path: PathBuf,
     config: Config,
-    running: Vec<(String, String)>,
+    running: Vec<RunningApp>,
+    /// Icons by lowercase program name; `None` when an app has none.
+    icons: HashMap<String, Option<egui::TextureHandle>>,
     refreshed: Instant,
+    /// The "Add an app" dialog is open.
+    adding: bool,
     search: String,
     error: Option<String>,
+}
+
+/// `Game.exe` is shown as `Game`.
+fn display_name(exe: &str) -> &str {
+    match exe.len().checked_sub(4).and_then(|at| exe.split_at_checked(at)) {
+        Some((name, end)) if !name.is_empty() && end.eq_ignore_ascii_case(".exe") => name,
+        _ => exe,
+    }
 }
 
 impl Settings {
@@ -66,7 +71,9 @@ impl Settings {
             path: config::path(),
             config: Config::default(),
             running: Vec::new(),
+            icons: HashMap::new(),
             refreshed: Instant::now(),
+            adding: false,
             search: String::new(),
             error: None,
         };
@@ -84,6 +91,20 @@ impl Settings {
         self.refreshed = Instant::now();
     }
 
+    fn load_icons(&mut self, ctx: &egui::Context) {
+        for app in &self.running {
+            self.icons.entry(app.exe.to_lowercase()).or_insert_with(|| {
+                let p = app_icon::load(&app.path)?;
+                let image = egui::ColorImage::from_rgba_unmultiplied([p.width, p.height], &p.rgba);
+                Some(ctx.load_texture(&app.exe, image, egui::TextureOptions::LINEAR))
+            });
+        }
+    }
+
+    fn icon(&self, exe: &str) -> Option<&egui::TextureHandle> {
+        self.icons.get(&exe.to_lowercase())?.as_ref()
+    }
+
     fn save(&mut self, change: impl FnOnce(&mut Config)) {
         match config::update(&self.path, change) {
             Ok(config) => {
@@ -97,21 +118,26 @@ impl Settings {
 
     fn typing(&mut self, ui: &mut egui::Ui) {
         let mut new = self.config.clone();
-        ui.heading("Typing");
-        ui.checkbox(&mut new.vietnamese, "Vietnamese on (Ctrl+Shift)");
-        egui::Grid::new("typing").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
-            ui.label("Method");
-            ui.horizontal(|ui| {
-                ui.radio_value(&mut new.method, Method::Telex, "Telex");
-                ui.radio_value(&mut new.method, Method::Vni, "VNI");
+        widgets::card(ui, |ui| {
+            let state = if new.vietnamese { "On" } else { "Off" };
+            let detail = format!("{state}. Press Ctrl+Shift to switch.");
+            widgets::setting(ui, "Vietnamese typing", &detail, |ui| {
+                widgets::toggle(ui, &mut new.vietnamese, "Vietnamese typing");
             });
-            ui.end_row();
-            ui.label("Tone position");
-            ui.horizontal(|ui| {
-                ui.radio_value(&mut new.tone_style, ToneStyle::Traditional, "hòa, thúy");
-                ui.radio_value(&mut new.tone_style, ToneStyle::Modern, "hoà, thuý");
+            widgets::divider(ui);
+            let example = match new.method {
+                Method::Telex => "tieengs Vieetj → tiếng Việt",
+                Method::Vni => "tie6ng1 Vie6t5 → tiếng Việt",
+            };
+            widgets::setting(ui, "Typing method", example, |ui| {
+                let options = [(Method::Telex, "Telex"), (Method::Vni, "VNI")];
+                widgets::selector(ui, "Typing method", &mut new.method, &options);
             });
-            ui.end_row();
+            widgets::divider(ui);
+            widgets::setting(ui, "Tone position", "Where the mark goes in oa, oe, uy", |ui| {
+                let options = [(ToneStyle::Traditional, "hòa"), (ToneStyle::Modern, "hoà")];
+                widgets::selector(ui, "Tone position", &mut new.tone_style, &options);
+            });
         });
         if new != self.config {
             self.save(|c| {
@@ -123,21 +149,38 @@ impl Settings {
     }
 
     fn off_list(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Turned off in these apps");
-        ui.label("typev removes its keyboard hook while one of these is in front.");
-        ui.add_space(4.0);
-        if self.config.off_apps.is_empty() {
-            ui.weak("No apps yet. Add a game below.");
-        }
+        let p = widgets::palette(ui);
         let mut remove = None;
-        egui::ScrollArea::vertical().id_salt("off").max_height(150.0).show(ui, |ui| {
-            for exe in &self.config.off_apps {
-                ui.horizontal(|ui| {
-                    if ui.button("Remove").clicked() {
-                        remove = Some(exe.clone());
-                    }
-                    ui.label(exe);
+        widgets::card(ui, |ui| {
+            let detail = "typev steps aside while one of these is in front.";
+            widgets::setting(ui, "Turned off in", detail, |ui| {
+                if widgets::button(ui, "Add app", true).clicked() {
+                    self.adding = true;
+                    self.search.clear();
+                }
+            });
+            widgets::divider(ui);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            if self.config.off_apps.is_empty() {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(18.0);
+                    ui.label(RichText::new("No apps yet").font(widgets::semibold(14.0)));
+                    ui.add_space(2.0);
+                    ui.label(RichText::new("Add a game to keep its keys untouched.").color(p.weak));
+                    ui.add_space(14.0);
                 });
+            }
+            for exe in &self.config.off_apps {
+                let (rect, row) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
+                row.widget_info(|| WidgetInfo::labeled(Role::Label, true, exe));
+                self.draw_app(ui, rect, exe, exe, 40.0);
+                let at = pos2(rect.right() - 16.0, rect.center().y);
+                let button = Rect::from_center_size(at, Vec2::splat(30.0));
+                let id = ui.scope_id().with(("remove", exe));
+                if widgets::close_button(ui, button, id, &format!("Remove {exe}")).clicked() {
+                    remove = Some(exe.clone());
+                }
             }
         });
         if let Some(exe) = remove {
@@ -145,43 +188,114 @@ impl Settings {
         }
     }
 
-    fn add_apps(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Add an app");
+    /// Icon, name and one line of detail, leaving `reserve` free on the right.
+    fn draw_app(&self, ui: &egui::Ui, rect: Rect, exe: &str, detail: &str, reserve: f32) {
+        let p = widgets::palette(ui);
+        let center = pos2(rect.left() + PICTURE / 2.0, rect.center().y);
+        let picture = Rect::from_center_size(center, Vec2::splat(PICTURE));
+        widgets::app_picture(ui, picture, self.icon(exe), exe);
+        let x = picture.right() + 12.0;
+        let width = rect.right() - reserve - x;
+        let y = rect.center().y;
+        widgets::line(ui, x, y - 9.0, width, display_name(exe), widgets::semibold(14.0), p.text);
+        widgets::line(ui, x, y + 9.0, width, detail, egui::FontId::proportional(12.5), p.weak);
+    }
+
+    fn add_dialog(&mut self, ctx: &egui::Context) {
+        let window = ctx.content_rect().size();
+        let p = if ctx.theme() == egui::Theme::Dark { 150 } else { 90 };
+        let frame = egui::Frame::new().corner_radius(14).inner_margin(20);
         let mut add = None;
-        ui.horizontal(|ui| {
-            if ui.button("Browse for .exe...").clicked()
-                && let Some(file) =
-                    rfd::FileDialog::new().add_filter("Programs", &["exe"]).pick_file()
-            {
-                add = file.file_name().map(|n| n.to_string_lossy().into_owned());
-            }
-            ui.add(
-                egui::TextEdit::singleline(&mut self.search)
-                    .hint_text("Search running apps")
-                    .desired_width(f32::INFINITY),
-            );
-        });
-        ui.add_space(4.0);
-        let search = self.search.to_lowercase();
-        egui::ScrollArea::vertical().id_salt("running").auto_shrink(false).show(ui, |ui| {
-            for (exe, title) in &self.running {
-                let hit = exe.to_lowercase().contains(&search)
-                    || title.to_lowercase().contains(&search);
-                if !hit || self.config.is_off(exe) {
-                    continue;
-                }
+        let mut close = false;
+        let modal = egui::Modal::new(egui::Id::unique("add-app"))
+            .backdrop_color(Color32::from_black_alpha(p))
+            .frame(frame.fill(ctx.global_style().visuals.window_fill))
+            .show(ctx, |ui| {
+                ui.set_width((window.x - 88.0).min(400.0));
                 ui.horizontal(|ui| {
-                    if ui.button("Add").clicked() {
-                        add = Some(exe.clone());
-                    }
-                    ui.label(exe);
-                    ui.add(egui::Label::new(egui::RichText::new(title).weak()).truncate());
+                    ui.label(RichText::new("Add an app").font(widgets::semibold(18.0)));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
+                        let id = ui.scope_id().with("close");
+                        close = widgets::close_button(ui, rect, id, "Close").clicked();
+                    });
                 });
-            }
-        });
+                let search = ui.add(
+                    egui::TextEdit::singleline(&mut self.search)
+                        .hint_text("Search running apps")
+                        .margin(egui::Margin::symmetric(12, 9))
+                        .desired_width(f32::INFINITY),
+                );
+                // Ready to type as soon as the dialog opens.
+                if ui.memory(|m| m.focused().is_none()) {
+                    search.request_focus();
+                }
+                ui.add_space(4.0);
+                let height = (window.y - 270.0).clamp(ROW * 2.0, ROW * 7.0);
+                egui::ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .max_height(height)
+                    .min_scrolled_height(height)
+                    .show(ui, |ui| add = self.running_apps(ui));
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.set_min_height(34.0);
+                    let weak = widgets::palette(ui).weak;
+                    ui.label(RichText::new("Not running?").color(weak));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::button(ui, "Browse for .exe…", false).clicked()
+                            && let Some(file) = rfd::FileDialog::new()
+                                .add_filter("Programs", &["exe"])
+                                .pick_file()
+                        {
+                            add = file.file_name().map(|n| n.to_string_lossy().into_owned());
+                        }
+                    });
+                });
+            });
         if let Some(exe) = add {
             self.save(|c| c.set_off(&exe, true));
+            close = true;
         }
+        if close || modal.should_close() {
+            self.adding = false;
+        }
+    }
+
+    /// Rows to pick from; returns the one clicked.
+    fn running_apps(&self, ui: &mut egui::Ui) -> Option<String> {
+        let p = widgets::palette(ui);
+        let search = self.search.trim().to_lowercase();
+        let mut picked = None;
+        let mut empty = true;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for app in &self.running {
+            let hit = app.exe.to_lowercase().contains(&search)
+                || app.title.to_lowercase().contains(&search);
+            if !hit || self.config.is_off(&app.exe) {
+                continue;
+            }
+            empty = false;
+            let (rect, row) =
+                ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+            let name = format!("Add {}", app.exe);
+            row.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+            if row.hovered() || row.has_focus() {
+                ui.painter().rect_filled(rect, 8, p.control);
+            }
+            self.draw_app(ui, rect.shrink2(vec2(10.0, 0.0)), &app.exe, &app.title, 0.0);
+            if row.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                picked = Some(app.exe.clone());
+            }
+        }
+        if empty {
+            ui.vertical_centered(|ui| {
+                ui.add_space(28.0);
+                ui.label(RichText::new("No matching apps are running.").color(p.weak));
+            });
+        }
+        picked
     }
 }
 
@@ -190,16 +304,37 @@ impl eframe::App for Settings {
         if self.refreshed.elapsed() >= REFRESH {
             self.refresh();
         }
+        self.load_icons(ui.ctx());
         ui.ctx().request_repaint_after(REFRESH);
-        egui::CentralPanel::default().show(ui, |ui| {
-            if let Some(error) = &self.error {
-                ui.colored_label(ui.visuals().error_fg_color, error);
-            }
-            self.typing(ui);
-            ui.separator();
-            self.off_list(ui);
-            ui.separator();
-            self.add_apps(ui);
+        let background = egui::Frame::new().fill(widgets::palette(ui).background);
+        egui::CentralPanel::default().frame(background).show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                egui::Frame::new().inner_margin(20).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 12.0;
+                    if let Some(error) = &self.error {
+                        let color = widgets::palette(ui).danger;
+                        widgets::card(ui, |ui| ui.label(RichText::new(error).color(color)));
+                    }
+                    self.typing(ui);
+                    self.off_list(ui);
+                });
+            });
         });
+        if self.adding {
+            let ctx = ui.ctx().clone();
+            self.add_dialog(&ctx);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::display_name;
+
+    #[test]
+    fn hides_the_exe_ending() {
+        assert_eq!(display_name("Game.EXE"), "Game");
+        assert_eq!(display_name(".exe"), ".exe");
+        assert_eq!(display_name("trò"), "trò");
     }
 }

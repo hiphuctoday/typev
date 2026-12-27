@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod app_icon;
 mod apps;
 mod config;
 mod engine;
@@ -7,6 +8,7 @@ mod hook;
 mod icon;
 mod settings;
 mod tray;
+mod widgets;
 
 use std::io::Write;
 
