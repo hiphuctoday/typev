@@ -62,9 +62,8 @@ pub fn notify_reload() {
 
 /// Closes a running typev and its settings window, and waits until they are gone.
 pub fn quit_running() {
-    let title = HSTRING::from(settings::TITLE);
     unsafe {
-        let windows = [FindWindowW(None, &title), FindWindowW(CLASS, None)];
+        let windows = [settings::find_window(), FindWindowW(CLASS, None).ok()];
         for hwnd in windows.into_iter().flatten() {
             // Another program could have a window with the same title.
             if apps::window_app(hwnd).is_some_and(|exe| exe.eq_ignore_ascii_case("typev.exe")) {
@@ -227,10 +226,13 @@ impl App {
 
     fn update_icon(&mut self, add: bool) {
         let look = self.look();
-        let tip = match look {
-            Look::Vietnamese => "typev: Vietnamese on".to_owned(),
-            Look::English => "typev: Vietnamese off".to_owned(),
-            Look::Paused { .. } => format!("typev: turned off in {}", self.front_exe),
+        let lang = self.config.language;
+        let tip: String = match look {
+            Look::Vietnamese => lang.tr("typev - Vietnamese", "typev - Tiếng Việt").into(),
+            Look::English => lang.tr("typev - English", "typev - Tiếng Anh").into(),
+            Look::Paused { .. } => {
+                format!("typev - {} {}", lang.tr("Off in", "Tắt trong"), self.front_exe)
+            }
         };
         let Ok(new_icon) = make_icon(look) else { return };
         let mut data = self.icon_data();
@@ -380,9 +382,11 @@ unsafe fn pick_from_menu(hwnd: HWND, config: &Config, last_app: Option<&str>) ->
         let check = |on: bool| if on { MF_STRING | MF_CHECKED } else { MF_STRING };
         let line = || AppendMenuW(menu, MF_SEPARATOR, 0, None);
         let vni = config.method == Method::Vni;
+        let lang = config.language;
+        let toggle = lang.tr("Vietnamese typing", "Gõ tiếng Việt");
         let toggle = match config.hotkey {
-            Hotkey::Off => HSTRING::from("Vietnamese"),
-            hotkey => HSTRING::from(format!("Vietnamese\t{}", hotkey.label())),
+            Hotkey::Off => HSTRING::from(toggle),
+            hotkey => HSTRING::from(format!("{toggle}\t{}", hotkey.label())),
         };
         AppendMenuW(menu, check(config.vietnamese_in(last_app)), MENU_TOGGLE, &toggle)?;
         line()?;
@@ -392,16 +396,21 @@ unsafe fn pick_from_menu(hwnd: HWND, config: &Config, last_app: Option<&str>) ->
         match last_app {
             Some(exe) => {
                 // A single & would underline the next letter.
-                let text = HSTRING::from(format!("Turn off in {}", exe.replace('&', "&&")));
+                let text = HSTRING::from(format!(
+                    "{} {}",
+                    lang.tr("Turn off in", "Tắt trong"),
+                    exe.replace('&', "&&")
+                ));
                 AppendMenuW(menu, check(config.is_off(exe)), MENU_OFF_HERE, &text)?;
             }
             None => {
-                AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, w!("Turn off in current app"))?;
+                let text = lang.tr(w!("Turn off in this app"), w!("Tắt trong ứng dụng này"));
+                AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, text)?;
             }
         }
         line()?;
-        AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("Settings..."))?;
-        AppendMenuW(menu, MF_STRING, MENU_EXIT, w!("Exit"))?;
+        AppendMenuW(menu, MF_STRING, MENU_SETTINGS, lang.tr(w!("Settings"), w!("Cài đặt")))?;
+        AppendMenuW(menu, MF_STRING, MENU_EXIT, lang.tr(w!("Exit"), w!("Thoát")))?;
 
         let mut at = POINT::default();
         GetCursorPos(&mut at)?;

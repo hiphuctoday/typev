@@ -11,7 +11,7 @@ off completely in the apps you choose, such as games.
 - Ctrl+Shift, or another hotkey you choose, turns Vietnamese on and off, and
   typev remembers it for each app
 - Leaves words that cannot be Vietnamese, such as `windows` and `class`, alone
-- Light and dark settings window
+- Light and dark settings window, in English or Vietnamese
 - Updates itself from GitHub releases (can be turned off)
 
 ## Install

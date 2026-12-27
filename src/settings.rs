@@ -9,21 +9,36 @@ use std::time::{Duration, Instant};
 use eframe::egui::{
     self, Align, Color32, Layout, Rect, RichText, Role, Sense, Vec2, WidgetInfo, pos2, vec2,
 };
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
+use windows::core::HSTRING;
 
 use crate::apps::{self, RunningApp};
 use crate::config::{self, Config};
 use crate::engine::{Method, ToneStyle};
 use crate::hotkey::Hotkey;
 use crate::icon::{self, Look};
+use crate::language::Language;
 use crate::update::{self, Release};
 use crate::{app_icon, tray, widgets};
 
-pub const TITLE: &str = "typev settings";
+/// Also how typev finds this window, whatever language it is in.
+fn title(lang: Language) -> &'static str {
+    lang.tr("typev settings", "Cài đặt typev")
+}
+
+pub fn find_window() -> Option<HWND> {
+    [Language::English, Language::Vietnamese]
+        .into_iter()
+        .find_map(|l| unsafe { FindWindowW(None, &HSTRING::from(title(l))) }.ok())
+}
+
 const REFRESH: Duration = Duration::from_millis(1000);
 const ROW: f32 = 48.0;
 const PICTURE: f32 = 28.0;
 
 pub fn run() -> eframe::Result {
+    let settings = Settings::new();
     let icon = egui::IconData {
         rgba: icon::rgba(Look::Vietnamese),
         width: icon::SIZE as u32,
@@ -38,11 +53,11 @@ pub fn run() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        TITLE,
+        title(settings.config.language),
         options,
         Box::new(|cc| {
             widgets::install(&cc.egui_ctx);
-            Ok(Box::new(Settings::new()))
+            Ok(Box::new(settings))
         }),
     )
 }
@@ -59,6 +74,8 @@ struct Settings {
     search: String,
     error: Option<String>,
     update: Update,
+    /// The language of the window title.
+    shown_language: Language,
 }
 
 /// What the "Updates" card is doing.
@@ -106,8 +123,10 @@ impl Settings {
             search: String::new(),
             error: None,
             update: Update::Idle,
+            shown_language: Language::default(),
         };
         s.refresh();
+        s.shown_language = s.config.language;
         s
     }
 
@@ -115,7 +134,11 @@ impl Settings {
     fn refresh(&mut self) {
         match config::load(&self.path) {
             Ok(config) => self.config = config,
-            Err(e) => self.error = Some(format!("Could not read the settings: {e}")),
+            Err(e) => {
+                let what =
+                    self.config.language.tr("Could not read settings", "Không thể đọc cài đặt");
+                self.error = Some(format!("{what}: {e}"));
+            }
         }
         self.running = apps::running();
         self.refreshed = Instant::now();
@@ -142,47 +165,62 @@ impl Settings {
                 self.error = None;
                 tray::notify_reload();
             }
-            Err(e) => self.error = Some(format!("Could not save the settings: {e}")),
+            Err(e) => {
+                let what =
+                    self.config.language.tr("Could not save settings", "Không thể lưu cài đặt");
+                self.error = Some(format!("{what}: {e}"));
+            }
         }
     }
 
     fn typing(&mut self, ui: &mut egui::Ui) {
         let mut new = self.config.clone();
+        let lang = new.language;
         widgets::card(ui, |ui| {
-            let state = if new.vietnamese { "On" } else { "Off" };
-            let hotkey = new.hotkey.label();
-            let detail = match (new.remember_apps, new.hotkey) {
-                (true, Hotkey::Off) => format!("{state} until you switch an app from the tray."),
-                (true, _) => format!("{state} until you press {hotkey} in an app."),
-                (false, Hotkey::Off) => format!("{state}. Click the tray icon to switch."),
-                (false, _) => format!("{state}. Press {hotkey} to switch."),
+            // Apps the user has switched keep their own state.
+            let detail = if new.remember_apps {
+                lang.tr("Default for new apps", "Mặc định cho ứng dụng mới")
+            } else {
+                ""
             };
-            widgets::setting(ui, "Vietnamese typing", &detail, |ui| {
-                widgets::toggle(ui, &mut new.vietnamese, "Vietnamese typing");
+            let name = lang.tr("Vietnamese typing", "Gõ tiếng Việt");
+            widgets::setting(ui, name, detail, |ui| {
+                widgets::toggle(ui, &mut new.vietnamese, name);
             });
             widgets::divider(ui);
-            widgets::setting(ui, "Hotkey", "Turns Vietnamese on and off.", |ui| {
-                let options = Hotkey::ALL.map(|h| (h, h.label()));
-                widgets::dropdown(ui, "Hotkey", &mut new.hotkey, &options);
+            let name = lang.tr("Hotkey", "Phím tắt");
+            let detail = lang.tr("Turn Vietnamese typing on or off", "Bật/tắt gõ tiếng Việt");
+            widgets::setting(ui, name, detail, |ui| {
+                let options = Hotkey::ALL.map(|h| match h {
+                    Hotkey::Off => (h, lang.tr("None", "Không")),
+                    _ => (h, h.label()),
+                });
+                widgets::dropdown(ui, name, &mut new.hotkey, &options);
             });
             widgets::divider(ui);
-            let detail = "Each app keeps its own on or off.";
-            widgets::setting(ui, "Remember for each app", detail, |ui| {
-                widgets::toggle(ui, &mut new.remember_apps, "Remember for each app");
+            let name = lang.tr("Remember for each app", "Ghi nhớ theo ứng dụng");
+            let detail = lang.tr(
+                "Save on/off separately for each app",
+                "Lưu trạng thái bật/tắt cho từng ứng dụng",
+            );
+            widgets::setting(ui, name, detail, |ui| {
+                widgets::toggle(ui, &mut new.remember_apps, name);
             });
             widgets::divider(ui);
             let example = match new.method {
                 Method::Telex => "tieengs Vieetj → tiếng Việt",
                 Method::Vni => "tie6ng1 Vie6t5 → tiếng Việt",
             };
-            widgets::setting(ui, "Typing method", example, |ui| {
+            let name = lang.tr("Typing method", "Kiểu gõ");
+            widgets::setting(ui, name, example, |ui| {
                 let options = [(Method::Telex, "Telex"), (Method::Vni, "VNI")];
-                widgets::selector(ui, "Typing method", &mut new.method, &options);
+                widgets::selector(ui, name, &mut new.method, &options);
             });
             widgets::divider(ui);
-            widgets::setting(ui, "Tone position", "Where the mark goes in oa, oe, uy", |ui| {
+            let name = lang.tr("Tone placement", "Kiểu đặt dấu");
+            widgets::setting(ui, name, "", |ui| {
                 let options = [(ToneStyle::Traditional, "hòa"), (ToneStyle::Modern, "hoà")];
-                widgets::selector(ui, "Tone position", &mut new.tone_style, &options);
+                widgets::selector(ui, name, &mut new.tone_style, &options);
             });
         });
         if new != self.config {
@@ -200,11 +238,13 @@ impl Settings {
 
     fn off_list(&mut self, ui: &mut egui::Ui) {
         let p = widgets::palette(ui);
+        let lang = self.config.language;
         let mut remove = None;
         widgets::card(ui, |ui| {
-            let detail = "typev steps aside while one of these is in front.";
-            widgets::setting(ui, "Turned off in", detail, |ui| {
-                if widgets::button(ui, "Add app", true).clicked() {
+            let name = lang.tr("Excluded apps", "Ứng dụng loại trừ");
+            let detail = lang.tr("typev is off in these apps", "typev tắt trong các ứng dụng này");
+            widgets::setting(ui, name, detail, |ui| {
+                if widgets::button(ui, lang.tr("Add app", "Thêm ứng dụng"), true).clicked() {
                     self.adding = true;
                     self.search.clear();
                 }
@@ -213,11 +253,11 @@ impl Settings {
             ui.spacing_mut().item_spacing.y = 0.0;
             if self.config.off_apps.is_empty() {
                 ui.vertical_centered(|ui| {
-                    ui.add_space(18.0);
-                    ui.label(RichText::new("No apps yet").font(widgets::semibold(14.0)));
-                    ui.add_space(2.0);
-                    ui.label(RichText::new("Add a game to keep its keys untouched.").color(p.weak));
-                    ui.add_space(14.0);
+                    ui.add_space(20.0);
+                    ui.label(
+                        RichText::new(lang.tr("No apps", "Chưa có ứng dụng nào")).color(p.weak),
+                    );
+                    ui.add_space(12.0);
                 });
             }
             for exe in &self.config.off_apps {
@@ -228,7 +268,8 @@ impl Settings {
                 let at = pos2(rect.right() - 16.0, rect.center().y);
                 let button = Rect::from_center_size(at, Vec2::splat(30.0));
                 let id = ui.scope_id().with(("remove", exe));
-                if widgets::close_button(ui, button, id, &format!("Remove {exe}")).clicked() {
+                let name = format!("{} {exe}", lang.tr("Remove", "Xóa"));
+                if widgets::close_button(ui, button, id, &name).clicked() {
                     remove = Some(exe.clone());
                 }
             }
@@ -254,33 +295,54 @@ impl Settings {
             self.update = next;
         }
 
+        let lang = self.config.language;
+        let mut new_language = lang;
         let mut auto = self.config.auto_update;
         widgets::card(ui, |ui| {
-            let version = concat!("Version ", env!("CARGO_PKG_VERSION"));
+            // In both languages, for someone who cannot read the current one.
+            let detail = lang.tr("Ngôn ngữ", "Language");
+            widgets::setting(ui, lang.tr("Language", "Ngôn ngữ"), detail, |ui| {
+                let options =
+                    [(Language::English, "English"), (Language::Vietnamese, "Tiếng Việt")];
+                widgets::selector(ui, "Language", &mut new_language, &options);
+            });
+            widgets::divider(ui);
+            let version =
+                &format!("{} {}", lang.tr("Version", "Phiên bản"), env!("CARGO_PKG_VERSION"));
             if !update::is_installed() {
-                let detail = "Only a copy set up with the installer can update itself.";
+                let detail =
+                    lang.tr("Automatic updates are not available", "Không hỗ trợ tự động cập nhật");
                 widgets::setting(ui, version, detail, |_| {});
                 return;
             }
-            let detail = "Installed while you are away from the keyboard.";
-            widgets::setting(ui, "Update automatically", detail, |ui| {
-                widgets::toggle(ui, &mut auto, "Update automatically");
+            let name = lang.tr("Automatic updates", "Tự động cập nhật");
+            widgets::setting(ui, name, "", |ui| {
+                widgets::toggle(ui, &mut auto, name);
             });
             widgets::divider(ui);
             let detail = match &self.update {
-                Update::Idle => "Updates come from GitHub.".to_owned(),
-                Update::Checking(_) => "Checking…".to_owned(),
-                Update::UpToDate => "You have the latest version.".to_owned(),
-                Update::Available(r) => format!("Version {} is available.", r.version),
-                Update::Installing(_) => "Installing. typev will restart.".to_owned(),
-                Update::Failed(e) => format!("Update failed: {e}"),
+                Update::Idle => String::new(),
+                Update::Checking(_) => {
+                    lang.tr("Checking for updates…", "Đang kiểm tra cập nhật…").to_owned()
+                }
+                Update::UpToDate => lang.tr("Up to date", "Đã là phiên bản mới nhất").to_owned(),
+                Update::Available(r) => lang.tr(
+                    format!("Version {} is available", r.version),
+                    format!("Đã có phiên bản {}", r.version),
+                ),
+                Update::Installing(_) => lang.tr("Installing…", "Đang cài đặt…").to_owned(),
+                Update::Failed(e) => format!(
+                    "{}: {}",
+                    lang.tr("Update failed", "Cập nhật thất bại"),
+                    update::explain(e, lang)
+                ),
             };
             widgets::setting(ui, version, &detail, |ui| match &self.update {
                 Update::Checking(_) | Update::Installing(_) => {
                     ui.spinner();
                 }
                 Update::Available(release) => {
-                    if widgets::button(ui, "Install", true).clicked() {
+                    if widgets::button(ui, lang.tr("Update", "Cập nhật"), true).clicked() {
                         let release = release.clone();
                         self.update = Update::Installing(in_background(ui.ctx(), move || {
                             update::install(&update::download(&release)?)
@@ -288,7 +350,9 @@ impl Settings {
                     }
                 }
                 _ => {
-                    if widgets::button(ui, "Check now", false).clicked() {
+                    if widgets::button(ui, lang.tr("Check for updates", "Kiểm tra cập nhật"), false)
+                        .clicked()
+                    {
                         self.update = Update::Checking(in_background(ui.ctx(), update::check));
                     }
                 }
@@ -296,6 +360,9 @@ impl Settings {
         });
         if auto != self.config.auto_update {
             self.save(|c| c.auto_update = auto);
+        }
+        if new_language != lang {
+            self.save(|c| c.language = new_language);
         }
     }
 
@@ -313,6 +380,7 @@ impl Settings {
     }
 
     fn add_dialog(&mut self, ctx: &egui::Context) {
+        let lang = self.config.language;
         let window = ctx.content_rect().size();
         let p = if ctx.theme() == egui::Theme::Dark { 150 } else { 90 };
         let frame = egui::Frame::new().corner_radius(14).inner_margin(20);
@@ -324,16 +392,20 @@ impl Settings {
             .show(ctx, |ui| {
                 ui.set_width((window.x - 88.0).min(400.0));
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Add an app").font(widgets::semibold(18.0)));
+                    ui.label(
+                        RichText::new(lang.tr("Add app", "Thêm ứng dụng"))
+                            .font(widgets::semibold(18.0)),
+                    );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let (rect, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
                         let id = ui.scope_id().with("close");
-                        close = widgets::close_button(ui, rect, id, "Close").clicked();
+                        close =
+                            widgets::close_button(ui, rect, id, lang.tr("Close", "Đóng")).clicked();
                     });
                 });
                 let search = ui.add(
                     egui::TextEdit::singleline(&mut self.search)
-                        .hint_text("Search running apps")
+                        .hint_text(lang.tr("Search", "Tìm kiếm"))
                         .margin(egui::Margin::symmetric(12, 9))
                         .desired_width(f32::INFINITY),
                 );
@@ -352,11 +424,12 @@ impl Settings {
                 ui.horizontal(|ui| {
                     ui.set_min_height(34.0);
                     let weak = widgets::palette(ui).weak;
-                    ui.label(RichText::new("Not running?").color(weak));
+                    ui.label(RichText::new(lang.tr("Other app", "Ứng dụng khác")).color(weak));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if widgets::button(ui, "Browse for .exe…", false).clicked()
-                            && let Some(file) =
-                                rfd::FileDialog::new().add_filter("Programs", &["exe"]).pick_file()
+                        if widgets::button(ui, lang.tr("Browse…", "Chọn tệp…"), false).clicked()
+                            && let Some(file) = rfd::FileDialog::new()
+                                .add_filter(lang.tr("Programs", "Chương trình"), &["exe"])
+                                .pick_file()
                         {
                             add = file.file_name().map(|n| n.to_string_lossy().into_owned());
                         }
@@ -375,6 +448,7 @@ impl Settings {
     /// Rows to pick from; returns the one clicked.
     fn running_apps(&self, ui: &mut egui::Ui) -> Option<String> {
         let p = widgets::palette(ui);
+        let lang = self.config.language;
         let search = self.search.trim().to_lowercase();
         let mut picked = None;
         let mut empty = true;
@@ -388,7 +462,7 @@ impl Settings {
             empty = false;
             let (rect, row) =
                 ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-            let name = format!("Add {}", app.exe);
+            let name = format!("{} {}", lang.tr("Add", "Thêm"), app.exe);
             row.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
             if row.hovered() || row.has_focus() {
                 ui.painter().rect_filled(rect, 8, p.control);
@@ -401,7 +475,8 @@ impl Settings {
         if empty {
             ui.vertical_centered(|ui| {
                 ui.add_space(28.0);
-                ui.label(RichText::new("No matching apps are running.").color(p.weak));
+                let text = lang.tr("No apps found", "Không tìm thấy ứng dụng");
+                ui.label(RichText::new(text).color(p.weak));
             });
         }
         picked
@@ -414,6 +489,11 @@ impl eframe::App for Settings {
             self.refresh();
         }
         self.load_icons(ui.ctx());
+        if self.config.language != self.shown_language {
+            self.shown_language = self.config.language;
+            let title = title(self.shown_language).to_owned();
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title));
+        }
         ui.ctx().request_repaint_after(REFRESH);
         let background = egui::Frame::new().fill(widgets::palette(ui).background);
         egui::CentralPanel::default().frame(background).show(ui, |ui| {

@@ -8,10 +8,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::engine::{Method, ToneStyle};
 use crate::hotkey::Hotkey;
+use crate::language::Language;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    pub language: Language,
     /// With `remember_apps`, only for apps where the user never switched.
     pub vietnamese: bool,
     pub method: Method,
@@ -30,6 +32,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            language: Language::default(),
             vietnamese: true,
             method: Method::default(),
             tone_style: ToneStyle::default(),
@@ -178,8 +181,10 @@ mod tests {
         update(&path, |c| c.set_off("a.exe", true)).unwrap();
         update(&path, |c| c.set_vietnamese_in(Some("My App.exe"), false)).unwrap();
         update(&path, |c| c.hotkey = Hotkey::CtrlAltV).unwrap();
+        update(&path, |c| c.language = Language::Vietnamese).unwrap();
         let saved = update(&path, |c| c.method = Method::Vni).unwrap();
         assert_eq!(saved.hotkey, Hotkey::CtrlAltV);
+        assert_eq!(saved.language, Language::Vietnamese);
         assert!(!saved.vietnamese_in(Some("my app.exe")));
         assert_eq!(saved.off_apps, ["a.exe"]);
         assert_eq!(load(&path).unwrap(), saved);
