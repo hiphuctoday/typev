@@ -24,7 +24,6 @@ Typing is right everywhere: common apps and real games.
 
 Good enough for every day.
 
-- Restore English words automatically ([#5](https://github.com/hiphuctoday/typev/issues/5))
 - Remember Vietnamese on or off for each app ([#6](https://github.com/hiphuctoday/typev/issues/6))
 - Choose the on/off hotkey ([#7](https://github.com/hiphuctoday/typev/issues/7))
 
