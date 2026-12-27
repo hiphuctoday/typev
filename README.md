@@ -46,6 +46,10 @@ iscc installer\typev.iss
 To release, set the version in `Cargo.toml`, then push a tag with the same
 version, such as `v0.1.0`.
 
+## Roadmap
+
+See [ROADMAP.md](ROADMAP.md) for what is planned, and vote on the issues there.
+
 ## License
 
 [MIT](LICENSE)
