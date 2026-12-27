@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontFamily, FontId, Rect, Response, Sense, Stroke,
-    StrokeKind, Theme, Ui, Vec2, WidgetInfo, Role, pos2, vec2,
+    self, Align2, Color32, CornerRadius, FontFamily, FontId, Rect, Response, Role, Sense, Stroke,
+    StrokeKind, Theme, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 
 const SEMIBOLD: &str = "semibold";
@@ -187,16 +187,19 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, name: &str) -> Response {
 }
 
 /// Side-by-side choices with a sliding highlight.
-pub fn selector<T: PartialEq + Copy>(ui: &mut Ui, name: &str, value: &mut T, options: &[(T, &str)]) {
+pub fn selector<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    name: &str,
+    value: &mut T,
+    options: &[(T, &str)],
+) {
     const PART: Vec2 = vec2(72.0, 28.0);
     const PAD: f32 = 3.0;
     let p = palette(ui);
     let size = vec2(PART.x * options.len() as f32, PART.y) + Vec2::splat(PAD * 2.0);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let id = ui.scope_id().with(name);
-    let part = |i: f32| {
-        Rect::from_min_size(rect.min + vec2(PAD + PART.x * i, PAD), PART)
-    };
+    let part = |i: f32| Rect::from_min_size(rect.min + vec2(PAD + PART.x * i, PAD), PART);
     let mut focused = None;
     for (i, (option, label)) in options.iter().enumerate() {
         let response = ui.interact(part(i as f32), id.with(i), Sense::click());

@@ -3,16 +3,18 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Align, Color32, Layout, Rect, RichText, Sense, Vec2, WidgetInfo, Role, pos2, vec2,
+    self, Align, Color32, Layout, Rect, RichText, Role, Sense, Vec2, WidgetInfo, pos2, vec2,
 };
 
 use crate::apps::{self, RunningApp};
 use crate::config::{self, Config};
 use crate::engine::{Method, ToneStyle};
 use crate::icon::{self, Look};
+use crate::update::{self, Release};
 use crate::{app_icon, tray, widgets};
 
 pub const TITLE: &str = "typev settings";
@@ -55,6 +57,32 @@ struct Settings {
     adding: bool,
     search: String,
     error: Option<String>,
+    update: Update,
+}
+
+/// What the "Updates" card is doing.
+enum Update {
+    Idle,
+    Checking(Receiver<Result<Option<Release>, String>>),
+    UpToDate,
+    Available(Release),
+    /// The installer closes this window when it starts.
+    Installing(Receiver<Result<(), String>>),
+    Failed(String),
+}
+
+/// Runs slow work on a thread and wakes the window when it is done.
+fn in_background<T: Send + 'static>(
+    ctx: &egui::Context,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Receiver<T> {
+    let (sender, receiver) = mpsc::channel();
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        let _ = sender.send(work());
+        ctx.request_repaint();
+    });
+    receiver
 }
 
 /// `Game.exe` is shown as `Game`.
@@ -76,6 +104,7 @@ impl Settings {
             adding: false,
             search: String::new(),
             error: None,
+            update: Update::Idle,
         };
         s.refresh();
         s
@@ -188,6 +217,67 @@ impl Settings {
         }
     }
 
+    fn updates(&mut self, ui: &mut egui::Ui) {
+        let next = match &self.update {
+            Update::Checking(result) => result.try_recv().ok().map(|r| match r {
+                Ok(Some(release)) => Update::Available(release),
+                Ok(None) => Update::UpToDate,
+                Err(e) => Update::Failed(e),
+            }),
+            Update::Installing(result) => {
+                result.try_recv().ok().and_then(|r| r.err()).map(Update::Failed)
+            }
+            _ => None,
+        };
+        if let Some(next) = next {
+            self.update = next;
+        }
+
+        let mut auto = self.config.auto_update;
+        widgets::card(ui, |ui| {
+            let version = concat!("Version ", env!("CARGO_PKG_VERSION"));
+            if !update::is_installed() {
+                let detail = "Only a copy set up with the installer can update itself.";
+                widgets::setting(ui, version, detail, |_| {});
+                return;
+            }
+            let detail = "Installed while you are away from the keyboard.";
+            widgets::setting(ui, "Update automatically", detail, |ui| {
+                widgets::toggle(ui, &mut auto, "Update automatically");
+            });
+            widgets::divider(ui);
+            let detail = match &self.update {
+                Update::Idle => "Updates come from GitHub.".to_owned(),
+                Update::Checking(_) => "Checking…".to_owned(),
+                Update::UpToDate => "You have the latest version.".to_owned(),
+                Update::Available(r) => format!("Version {} is available.", r.version),
+                Update::Installing(_) => "Installing. typev will restart.".to_owned(),
+                Update::Failed(e) => format!("Update failed: {e}"),
+            };
+            widgets::setting(ui, version, &detail, |ui| match &self.update {
+                Update::Checking(_) | Update::Installing(_) => {
+                    ui.spinner();
+                }
+                Update::Available(release) => {
+                    if widgets::button(ui, "Install", true).clicked() {
+                        let release = release.clone();
+                        self.update = Update::Installing(in_background(ui.ctx(), move || {
+                            update::install(&update::download(&release)?)
+                        }));
+                    }
+                }
+                _ => {
+                    if widgets::button(ui, "Check now", false).clicked() {
+                        self.update = Update::Checking(in_background(ui.ctx(), update::check));
+                    }
+                }
+            });
+        });
+        if auto != self.config.auto_update {
+            self.save(|c| c.auto_update = auto);
+        }
+    }
+
     /// Icon, name and one line of detail, leaving `reserve` free on the right.
     fn draw_app(&self, ui: &egui::Ui, rect: Rect, exe: &str, detail: &str, reserve: f32) {
         let p = widgets::palette(ui);
@@ -215,8 +305,7 @@ impl Settings {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Add an app").font(widgets::semibold(18.0)));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let (rect, _) =
-                            ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
+                        let (rect, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
                         let id = ui.scope_id().with("close");
                         close = widgets::close_button(ui, rect, id, "Close").clicked();
                     });
@@ -245,9 +334,8 @@ impl Settings {
                     ui.label(RichText::new("Not running?").color(weak));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if widgets::button(ui, "Browse for .exe…", false).clicked()
-                            && let Some(file) = rfd::FileDialog::new()
-                                .add_filter("Programs", &["exe"])
-                                .pick_file()
+                            && let Some(file) =
+                                rfd::FileDialog::new().add_filter("Programs", &["exe"]).pick_file()
                         {
                             add = file.file_name().map(|n| n.to_string_lossy().into_owned());
                         }
@@ -317,6 +405,7 @@ impl eframe::App for Settings {
                     }
                     self.typing(ui);
                     self.off_list(ui);
+                    self.updates(ui);
                 });
             });
         });

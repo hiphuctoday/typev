@@ -8,6 +8,7 @@ mod hook;
 mod icon;
 mod settings;
 mod tray;
+mod update;
 mod widgets;
 
 use std::io::Write;
@@ -20,7 +21,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{HSTRING, PCWSTR, w};
 
 fn main() {
-    if std::env::args().any(|a| a == "--settings") {
+    if std::env::args().any(|a| a == "--quit") {
+        // Used by the installer, so it can replace the program file.
+        tray::quit_running();
+    } else if std::env::args().any(|a| a == "--settings") {
         if is_first(w!("typev_settings_running")) {
             if let Err(e) = settings::run() {
                 log(&format!("settings window failed: {e}"));

@@ -15,6 +15,7 @@ pub struct Config {
     pub tone_style: ToneStyle,
     /// Program names, such as `game.exe`, where typev stays out of the way.
     pub off_apps: Vec<String>,
+    pub auto_update: bool,
 }
 
 impl Default for Config {
@@ -24,6 +25,7 @@ impl Default for Config {
             method: Method::default(),
             tone_style: ToneStyle::default(),
             off_apps: Vec::new(),
+            auto_update: true,
         }
     }
 }
@@ -48,9 +50,9 @@ fn same_app(a: &str, b: &str) -> bool {
 
 /// `TYPEV_CONFIG_DIR` overrides the folder, so tests can use their own.
 pub fn path() -> PathBuf {
-    let dir = env::var_os("TYPEV_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| {
-        PathBuf::from(env::var_os("APPDATA").unwrap_or_default()).join("typev")
-    });
+    let dir = env::var_os("TYPEV_CONFIG_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env::var_os("APPDATA").unwrap_or_default()).join("typev"));
     dir.join("config.toml")
 }
 
@@ -133,6 +135,6 @@ mod tests {
     fn missing_fields_use_defaults() {
         let c: Config = toml::from_str("method = \"vni\"").unwrap();
         assert_eq!(c.method, Method::Vni);
-        assert!(c.vietnamese);
+        assert!(c.vietnamese && c.auto_update);
     }
 }

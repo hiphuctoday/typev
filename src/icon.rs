@@ -7,7 +7,9 @@ pub enum Look {
     Vietnamese,
     English,
     /// The app in front is on the off list.
-    Paused { vietnamese: bool },
+    Paused {
+        vietnamese: bool,
+    },
 }
 
 type Segment = [(f32, f32); 2];

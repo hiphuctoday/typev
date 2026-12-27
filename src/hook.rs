@@ -18,8 +18,14 @@ const OUR_EVENTS: usize = 0x7479_7076;
 
 /// Address bars here select an inline suggestion that swallows a backspace.
 const BROWSERS: [&str; 8] = [
-    "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe",
-    "browser.exe", "arc.exe",
+    "chrome.exe",
+    "msedge.exe",
+    "firefox.exe",
+    "brave.exe",
+    "opera.exe",
+    "vivaldi.exe",
+    "browser.exe",
+    "arc.exe",
 ];
 
 struct State {

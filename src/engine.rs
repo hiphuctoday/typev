@@ -66,8 +66,18 @@ struct Letter {
 
 /// Each row: the vowel with no tone, then grave, acute, hook, tilde, dot.
 const VOWELS: [&str; 12] = [
-    "aàáảãạ", "ăằắẳẵặ", "âầấẩẫậ", "eèéẻẽẹ", "êềếểễệ", "iìíỉĩị", "oòóỏõọ", "ôồốổỗộ", "ơờớởỡợ",
-    "uùúủũụ", "ưừứửữự", "yỳýỷỹỵ",
+    "aàáảãạ",
+    "ăằắẳẵặ",
+    "âầấẩẫậ",
+    "eèéẻẽẹ",
+    "êềếểễệ",
+    "iìíỉĩị",
+    "oòóỏõọ",
+    "ôồốổỗộ",
+    "ơờớởỡợ",
+    "uùúủũụ",
+    "ưừứửữự",
+    "yỳýỷỹỵ",
 ];
 
 const ONSETS: [&str; 28] = [
@@ -274,7 +284,11 @@ enum Command {
     ClearTone,
     /// Hat on this vowel, or on any vowel that takes one.
     Hat(Option<char>),
-    Horn { horn: bool, breve: bool, lone_w: bool },
+    Horn {
+        horn: bool,
+        breve: bool,
+        lone_w: bool,
+    },
     Stroke,
 }
 
@@ -578,65 +592,72 @@ mod tests {
 
     #[test]
     fn telex_words() {
-        check(telex, &[
-            ("tieengs Vieetj", "tiếng Việt"),
-            ("vietej", "việt"),
-            ("vietje", "việt"),
-            ("dduwowngf", "đường"),
-            ("dduwongf", "đường"),
-            ("dduongwf", "đường"),
-            ("duongwf", "dường"),
-            ("nguwowif", "người"),
-            ("nguoiwf", "người"),
-            ("ruwowuj", "rượu"),
-            ("huouw", "hươu"),
-            ("thuowr", "thuở"),
-            ("thuowng", "thương"),
-            ("muaw", "mưa"),
-            ("muwa", "mưa"),
-            ("tw", "tư"),
-            ("nhwngx", "những"),
-            ("khoong", "không"),
-            ("hoawcj", "hoặc"),
-            ("xoawn", "xoăn"),
-            ("quaanf", "quần"),
-            ("quyeets", "quyết"),
-            ("quys", "quý"),
-            ("quoocs", "quốc"),
-            ("gif", "gì"),
-            ("gias", "giá"),
-            ("giuwax", "giữa"),
-            ("nghieeng", "nghiêng"),
-            ("khuyru", "khuỷu"),
-            ("ngoanf", "ngoàn"),
-            ("tuana", "tuân"),
-            ("dangd", "đang"),
-            ("ddawks", "đắk"),
-            ("yeeu", "yêu"),
-            ("uoongs", "uống"),
-            ("ngoeo", "ngoeo"),
-            ("cuoocj", "cuộc"),
-        ]);
+        check(
+            telex,
+            &[
+                ("tieengs Vieetj", "tiếng Việt"),
+                ("vietej", "việt"),
+                ("vietje", "việt"),
+                ("dduwowngf", "đường"),
+                ("dduwongf", "đường"),
+                ("dduongwf", "đường"),
+                ("duongwf", "dường"),
+                ("nguwowif", "người"),
+                ("nguoiwf", "người"),
+                ("ruwowuj", "rượu"),
+                ("huouw", "hươu"),
+                ("thuowr", "thuở"),
+                ("thuowng", "thương"),
+                ("muaw", "mưa"),
+                ("muwa", "mưa"),
+                ("tw", "tư"),
+                ("nhwngx", "những"),
+                ("khoong", "không"),
+                ("hoawcj", "hoặc"),
+                ("xoawn", "xoăn"),
+                ("quaanf", "quần"),
+                ("quyeets", "quyết"),
+                ("quys", "quý"),
+                ("quoocs", "quốc"),
+                ("gif", "gì"),
+                ("gias", "giá"),
+                ("giuwax", "giữa"),
+                ("nghieeng", "nghiêng"),
+                ("khuyru", "khuỷu"),
+                ("ngoanf", "ngoàn"),
+                ("tuana", "tuân"),
+                ("dangd", "đang"),
+                ("ddawks", "đắk"),
+                ("yeeu", "yêu"),
+                ("uoongs", "uống"),
+                ("ngoeo", "ngoeo"),
+                ("cuoocj", "cuộc"),
+            ],
+        );
     }
 
     #[test]
     fn telex_undo_and_clear() {
-        check(telex, &[
-            ("ass", "as"),
-            ("asss", "ass"),
-            ("aaa", "aa"),
-            ("aww", "aw"),
-            ("tww", "tw"),
-            ("ddd", "dd"),
-            ("asz", "a"),
-            ("asf", "à"),
-            ("uoww", "uow"),
-        ]);
+        check(
+            telex,
+            &[
+                ("ass", "as"),
+                ("asss", "ass"),
+                ("aaa", "aa"),
+                ("aww", "aw"),
+                ("tww", "tw"),
+                ("ddd", "dd"),
+                ("asz", "a"),
+                ("asf", "à"),
+                ("uoww", "uow"),
+            ],
+        );
     }
 
     #[test]
     fn plain_words_are_left_alone() {
-        for w in ["class", "windows", "Windows", "world", "string", "process", "zoo", "blog", "css"] {
+        for w in ["class", "windows", "Windows", "world", "string", "process", "zoo", "blog", "css"]
+        {
             assert_eq!(telex(w), w);
         }
         for w in ["mp3", "h2o", "x86", "2026"] {
@@ -649,20 +670,23 @@ mod tests {
 
     #[test]
     fn vni_words() {
-        check(vni, &[
-            ("tie6ng1 Vie6t5", "tiếng Việt"),
-            ("viet65", "việt"),
-            ("d9u7o7ng2", "đường"),
-            ("d9uong72", "đường"),
-            ("nguoi72", "người"),
-            ("a8n", "ăn"),
-            ("hoa8c5", "hoặc"),
-            ("quoc61", "quốc"),
-            ("a11", "a1"),
-            ("a66", "a6"),
-            ("a10", "a"),
-            ("d99", "d9"),
-        ]);
+        check(
+            vni,
+            &[
+                ("tie6ng1 Vie6t5", "tiếng Việt"),
+                ("viet65", "việt"),
+                ("d9u7o7ng2", "đường"),
+                ("d9uong72", "đường"),
+                ("nguoi72", "người"),
+                ("a8n", "ăn"),
+                ("hoa8c5", "hoặc"),
+                ("quoc61", "quốc"),
+                ("a11", "a1"),
+                ("a66", "a6"),
+                ("a10", "a"),
+                ("d99", "d9"),
+            ],
+        );
     }
 
     #[test]
@@ -676,26 +700,32 @@ mod tests {
 
     #[test]
     fn backspace() {
-        check(telex, &[
-            ("vieetj<", "việ"),
-            ("vieetj<<<<", ""),
-            ("vieetj<<<<<a", "a"),
-            ("as<s", "s"),
-            ("as<as", "á"),
-            ("ass<s", "á"),
-            ("dduwowngf<<", "đườ"),
-        ]);
+        check(
+            telex,
+            &[
+                ("vieetj<", "việ"),
+                ("vieetj<<<<", ""),
+                ("vieetj<<<<<a", "a"),
+                ("as<s", "s"),
+                ("as<as", "á"),
+                ("ass<s", "á"),
+                ("dduwowngf<<", "đườ"),
+            ],
+        );
     }
 
     #[test]
     fn capitals() {
-        check(telex, &[
-            ("VIEETJ", "VIỆT"),
-            ("DDaf", "Đà"),
-            ("Ddaf", "Đà"),
-            ("DDUWOWNGF", "ĐƯỜNG"),
-            ("TW", "TƯ"),
-            ("Asn", "Án"),
-        ]);
+        check(
+            telex,
+            &[
+                ("VIEETJ", "VIỆT"),
+                ("DDaf", "Đà"),
+                ("Ddaf", "Đà"),
+                ("DDUWOWNGF", "ĐƯỜNG"),
+                ("TW", "TƯ"),
+                ("Asn", "Án"),
+            ],
+        );
     }
 }

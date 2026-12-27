@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
 use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -13,8 +13,13 @@ pub const STORE_HOST: &str = "ApplicationFrameHost.exe";
 
 /// Parts of the Windows shell that come to the front between real apps.
 const SHELL: [&str; 7] = [
-    "ShellExperienceHost.exe", "StartMenuExperienceHost.exe", "SearchHost.exe", "SearchApp.exe",
-    "LockApp.exe", "ShellHost.exe", "typev.exe",
+    "ShellExperienceHost.exe",
+    "StartMenuExperienceHost.exe",
+    "SearchHost.exe",
+    "SearchApp.exe",
+    "LockApp.exe",
+    "ShellHost.exe",
+    "typev.exe",
 ];
 
 pub fn file_name(path: &str) -> &str {
@@ -101,9 +106,22 @@ fn window_path(hwnd: HWND) -> Option<String> {
     }
     let mut search = (pid, 0u32);
     unsafe {
-        let _ = EnumChildWindows(Some(hwnd), Some(find_other_pid), LPARAM(&raw mut search as isize));
+        let _ =
+            EnumChildWindows(Some(hwnd), Some(find_other_pid), LPARAM(&raw mut search as isize));
     }
     process_path(search.1).or(Some(path))
+}
+
+/// Asks a window to close and waits up to 5 seconds for its process to end.
+pub fn close_and_wait(hwnd: HWND) {
+    unsafe {
+        let process = OpenProcess(PROCESS_SYNCHRONIZE, false, window_pid(hwnd));
+        let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+        if let Ok(process) = process {
+            WaitForSingleObject(process, 5000);
+            let _ = CloseHandle(process);
+        }
+    }
 }
 
 fn class_name(hwnd: HWND) -> String {

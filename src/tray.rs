@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::time::Instant;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -13,7 +14,7 @@ use windows::core::{HSTRING, PCWSTR, Result, w};
 use crate::config::{self, Config};
 use crate::engine::Method;
 use crate::icon::{self, Look};
-use crate::{apps, hook, log, open_settings};
+use crate::{apps, hook, log, open_settings, settings, update};
 
 const CLASS: PCWSTR = w!("typev_main");
 const TRAY_MESSAGE: u32 = WM_APP + 1;
@@ -37,6 +38,7 @@ struct App {
     last_app: Option<String>,
     icon: Option<HICON>,
     taskbar_created: u32,
+    next_update_check: Instant,
 }
 
 thread_local! {
@@ -52,6 +54,20 @@ pub fn notify_reload() {
     unsafe {
         if let Ok(hwnd) = FindWindowW(CLASS, None) {
             let _ = PostMessageW(Some(hwnd), RELOAD_MESSAGE, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+/// Closes a running typev and its settings window, and waits until they are gone.
+pub fn quit_running() {
+    let title = HSTRING::from(settings::TITLE);
+    unsafe {
+        let windows = [FindWindowW(None, &title), FindWindowW(CLASS, None)];
+        for hwnd in windows.into_iter().flatten() {
+            // Another program could have a window with the same title.
+            if apps::window_app(hwnd).is_some_and(|exe| exe.eq_ignore_ascii_case("typev.exe")) {
+                apps::close_and_wait(hwnd);
+            }
         }
     }
 }
@@ -88,6 +104,7 @@ pub fn run() -> Result<()> {
         )?;
         // Lets a normal settings window reach a typev run as administrator.
         let _ = ChangeWindowMessageFilterEx(hwnd, RELOAD_MESSAGE, MSGFLT_ALLOW, None);
+        let _ = ChangeWindowMessageFilterEx(hwnd, WM_CLOSE, MSGFLT_ALLOW, None);
 
         let mut app = App {
             hwnd,
@@ -98,6 +115,7 @@ pub fn run() -> Result<()> {
             last_app: None,
             icon: None,
             taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
+            next_update_check: Instant::now() + update::FIRST_CHECK,
         };
         hook::set_notify(hwnd, HOTKEY_MESSAGE);
         app.update_icon(true);
@@ -172,6 +190,22 @@ impl App {
         self.front = front;
         self.front_exe = exe;
         self.apply();
+    }
+
+    /// Looks for updates now and then, and installs one once the user is away
+    /// from the keyboard and not in an app on the off list.
+    fn update(&mut self) {
+        if !self.config.auto_update || !update::is_installed() {
+            return;
+        }
+        let now = Instant::now();
+        if now >= self.next_update_check {
+            self.next_update_check = now + update::CHECK_EVERY;
+            update::download_in_background();
+        }
+        if !self.config.is_off(&self.front_exe) && update::user_is_idle() {
+            update::install_downloaded();
+        }
     }
 
     fn look(&self) -> Look {
@@ -286,7 +320,10 @@ unsafe extern "system" fn window_proc(
             });
         }
         WM_TIMER => {
-            with_app(|app| app.check_front(false));
+            with_app(|app| {
+                app.check_front(false);
+                app.update();
+            });
         }
         WM_DESTROY => unsafe { PostQuitMessage(0) },
         _ => {
