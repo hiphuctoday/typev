@@ -1,7 +1,7 @@
 # typev
 
-A small Vietnamese keyboard for Windows, written in Rust. It types like UniKey,
-and it can switch itself off completely in the apps you choose, such as games.
+A small Vietnamese keyboard for Windows, written in Rust. It can switch itself
+off completely in the apps you choose, such as games.
 
 ## Features
 

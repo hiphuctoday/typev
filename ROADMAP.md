@@ -32,10 +32,10 @@ Good enough for every day.
 
 ### [v0.3](https://github.com/hiphuctoday/typev/milestone/3)
 
-Everything needed to replace UniKey.
+Shortcuts and older encodings.
 
 - Text shortcuts (macros) ([#8](https://github.com/hiphuctoday/typev/issues/8))
-- Import shortcuts from UniKey ([#9](https://github.com/hiphuctoday/typev/issues/9))
+- Import shortcuts from a file ([#9](https://github.com/hiphuctoday/typev/issues/9))
 - Convert between Unicode, TCVN3 and VNI-Windows ([#10](https://github.com/hiphuctoday/typev/issues/10))
 
 ### [v0.4](https://github.com/hiphuctoday/typev/milestone/4)
