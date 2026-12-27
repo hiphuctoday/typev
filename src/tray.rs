@@ -34,7 +34,8 @@ struct App {
     config: Config,
     front: HWND,
     front_exe: String,
-    /// Last real app in front, offered in the menu.
+    /// Last real app in front. The menu and switching Vietnamese on or off are
+    /// about this app, also while the taskbar or typev itself is in front.
     last_app: Option<String>,
     icon: Option<HICON>,
     taskbar_created: u32,
@@ -167,8 +168,12 @@ fn save(change: impl Fn(&mut Config)) {
 }
 
 impl App {
+    fn vietnamese(&self) -> bool {
+        self.config.vietnamese_in(self.last_app.as_deref())
+    }
+
     fn apply(&mut self) {
-        hook::apply(&self.config, &self.front_exe);
+        hook::apply(&self.config, &self.front_exe, self.vietnamese());
         self.update_icon(false);
     }
 
@@ -209,7 +214,7 @@ impl App {
     }
 
     fn look(&self) -> Look {
-        let vietnamese = self.config.vietnamese;
+        let vietnamese = self.vietnamese();
         if self.config.is_off(&self.front_exe) {
             Look::Paused { vietnamese }
         } else if vietnamese {
@@ -338,8 +343,8 @@ unsafe extern "system" fn window_proc(
 }
 
 fn toggle() {
-    let on = with_app(|app| app.config.vietnamese).unwrap_or(true);
-    save(|c| c.vietnamese = !on);
+    let Some((on, exe)) = with_app(|app| (app.vietnamese(), app.last_app.clone())) else { return };
+    save(|c| c.set_vietnamese_in(exe.as_deref(), !on));
 }
 
 fn show_menu(hwnd: HWND) {
@@ -374,7 +379,12 @@ unsafe fn pick_from_menu(hwnd: HWND, config: &Config, last_app: Option<&str>) ->
         let check = |on: bool| if on { MF_STRING | MF_CHECKED } else { MF_STRING };
         let line = || AppendMenuW(menu, MF_SEPARATOR, 0, None);
         let vni = config.method == Method::Vni;
-        AppendMenuW(menu, check(config.vietnamese), MENU_TOGGLE, w!("Vietnamese\tCtrl+Shift"))?;
+        AppendMenuW(
+            menu,
+            check(config.vietnamese_in(last_app)),
+            MENU_TOGGLE,
+            w!("Vietnamese\tCtrl+Shift"),
+        )?;
         line()?;
         AppendMenuW(menu, check(!vni), MENU_TELEX, w!("Telex"))?;
         AppendMenuW(menu, check(vni), MENU_VNI, w!("VNI"))?;

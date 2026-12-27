@@ -59,18 +59,18 @@ pub fn set_notify(hwnd: HWND, message: u32) {
 }
 
 /// Applies the config for the app now in front. `exe` is its program name.
-/// In apps on the off list both hooks are removed.
-pub fn apply(config: &Config, exe: &str) {
+/// In apps on the off list both hooks are removed, whatever `vietnamese` says.
+pub fn apply(config: &Config, exe: &str, vietnamese: bool) {
     let off = config.is_off(exe);
     STATE.with_borrow_mut(|s| {
         s.engine.method = config.method;
         s.engine.style = config.tone_style;
         s.engine.reset();
-        s.vietnamese = config.vietnamese;
+        s.vietnamese = vietnamese;
         s.browser = BROWSERS.iter().any(|b| b.eq_ignore_ascii_case(exe));
         s.hotkey_armed = false;
         set_hook(&mut s.keyboard, !off, WH_KEYBOARD_LL, keyboard_proc, "keyboard");
-        set_hook(&mut s.mouse, !off && config.vietnamese, WH_MOUSE_LL, mouse_proc, "mouse");
+        set_hook(&mut s.mouse, !off && vietnamese, WH_MOUSE_LL, mouse_proc, "mouse");
     });
 }
 
