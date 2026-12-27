@@ -7,6 +7,7 @@ mod engine;
 mod hook;
 mod hotkey;
 mod icon;
+mod language;
 mod settings;
 mod tray;
 mod update;
@@ -16,10 +17,8 @@ use std::io::Write;
 
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
 use windows::Win32::System::Threading::CreateMutexW;
-use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, SW_RESTORE, SetForegroundWindow, ShowWindow,
-};
-use windows::core::{HSTRING, PCWSTR, w};
+use windows::Win32::UI::WindowsAndMessaging::{SW_RESTORE, SetForegroundWindow, ShowWindow};
+use windows::core::{PCWSTR, w};
 
 fn main() {
     if std::env::args().any(|a| a == "--quit") {
@@ -50,8 +49,8 @@ fn is_first(name: PCWSTR) -> bool {
 }
 
 fn focus_settings() {
-    unsafe {
-        if let Ok(hwnd) = FindWindowW(None, &HSTRING::from(settings::TITLE)) {
+    if let Some(hwnd) = settings::find_window() {
+        unsafe {
             let _ = ShowWindow(hwnd, SW_RESTORE);
             let _ = SetForegroundWindow(hwnd);
         }

@@ -141,7 +141,7 @@ pub fn line(ui: &Ui, x: f32, y: f32, width: f32, text: &str, font: FontId, color
     ui.painter().galley(pos2(x, top), galley, color);
 }
 
-/// Name and explanation on the left, a control on the right.
+/// Name and an optional explanation on the left, a control on the right.
 pub fn setting(ui: &mut Ui, title: &str, detail: &str, control: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
         ui.set_min_height(44.0);
@@ -150,8 +150,13 @@ pub fn setting(ui: &mut Ui, title: &str, detail: &str, control: impl FnOnce(&mut
             ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 let weak = palette(ui).weak;
+                if detail.is_empty() {
+                    ui.add_space(12.0);
+                }
                 ui.label(egui::RichText::new(title).font(semibold(14.0)));
-                ui.label(egui::RichText::new(detail).size(12.5).color(weak));
+                if !detail.is_empty() {
+                    ui.label(egui::RichText::new(detail).size(12.5).color(weak));
+                }
             });
         });
     });
@@ -193,7 +198,7 @@ pub fn selector<T: PartialEq + Copy>(
     value: &mut T,
     options: &[(T, &str)],
 ) {
-    const PART: Vec2 = vec2(72.0, 28.0);
+    const PART: Vec2 = vec2(80.0, 28.0);
     const PAD: f32 = 3.0;
     let p = palette(ui);
     let size = vec2(PART.x * options.len() as f32, PART.y) + Vec2::splat(PAD * 2.0);

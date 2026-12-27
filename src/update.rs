@@ -15,6 +15,7 @@ use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 
+use crate::language::Language;
 use crate::log;
 
 /// `owner/name`. GitHub Actions sets this, so only builds made there update.
@@ -62,6 +63,20 @@ struct ApiAsset {
     name: String,
     browser_download_url: String,
     digest: Option<String>,
+}
+
+/// Translates the errors made here. Those from Windows and the network stay as
+/// they are.
+pub fn explain(error: &str, language: Language) -> &str {
+    let vietnamese = match error {
+        "the release has no usable version" => "bản phát hành không có số phiên bản hợp lệ",
+        "the release has no installer" => "bản phát hành không có bộ cài",
+        "the installer has no checksum" => "bộ cài không có mã kiểm tra",
+        "the installer is not on the project's page" => "bộ cài không nằm trên trang của dự án",
+        "the download is damaged" => "tệp tải về bị hỏng",
+        _ => error,
+    };
+    language.tr(error, vietnamese)
 }
 
 fn read_release(json: &[u8], repo: &str) -> Result<Release, String> {
@@ -213,6 +228,21 @@ mod tests {
         assert!(read_release(JSON.replace("sha256:", "md5:").as_bytes(), "me/typev").is_err());
         assert!(read_release(JSON.replace("setup", "x").as_bytes(), "me/typev").is_err());
         assert!(read_release(b"oops", "me/typev").is_err());
+    }
+
+    #[test]
+    fn own_errors_are_translated() {
+        let errors = [
+            read_release(JSON.as_bytes(), "someone/else").unwrap_err(),
+            read_release(JSON.replace("sha256:", "md5:").as_bytes(), "me/typev").unwrap_err(),
+            read_release(JSON.replace("setup", "x").as_bytes(), "me/typev").unwrap_err(),
+            read_release(JSON.replace("v1", "beta").as_bytes(), "me/typev").unwrap_err(),
+            verify(b"abc", "").unwrap_err(),
+        ];
+        for e in errors {
+            assert_eq!(explain(&e, Language::English), e);
+            assert_ne!(explain(&e, Language::Vietnamese), e);
+        }
     }
 
     #[test]
